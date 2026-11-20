@@ -1,0 +1,216 @@
+import { useState, type ReactNode, type Ref } from 'react';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  TextInput,
+  View,
+  type TextInputInstance,
+  type TextInputProps,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { Icon, type IconName } from '@/components/icon';
+import { ThemedText } from '@/components/themed-text';
+import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+import { passwordChecks } from '@/security/validation';
+
+/**
+ * Tela de formulário rolável.
+ * `withHeader`: para telas abaixo do cabeçalho do Stack (conteúdo no topo, sem margem superior extra).
+ */
+export function FormScreen({
+  children,
+  withHeader = false,
+}: {
+  children: ReactNode;
+  withHeader?: boolean;
+}) {
+  const theme = useTheme();
+  return (
+    <SafeAreaView
+      edges={withHeader ? ['bottom', 'left', 'right'] : undefined}
+      style={[styles.flex, { backgroundColor: theme.background }]}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView
+          contentContainerStyle={[styles.scroll, withHeader && styles.scrollTop]}
+          keyboardShouldPersistTaps="handled">
+          <View style={styles.content}>{children}</View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+type TextFieldProps = Omit<TextInputProps, 'ref'> & {
+  label: string;
+  error?: string | null;
+  ref?: Ref<TextInputInstance>;
+};
+
+export function TextField({ label, error, style, secureTextEntry, ref, ...rest }: TextFieldProps) {
+  const theme = useTheme();
+  const [hidden, setHidden] = useState(true);
+  return (
+    <View style={styles.field}>
+      <ThemedText type="smallBold">{label}</ThemedText>
+      <View
+        style={[
+          styles.inputRow,
+          {
+            backgroundColor: theme.backgroundElement,
+            borderColor: error ? theme.danger : theme.border,
+          },
+        ]}>
+        <TextInput
+          ref={ref}
+          placeholderTextColor={theme.textSecondary}
+          style={[styles.input, { color: theme.text }, style]}
+          secureTextEntry={secureTextEntry && hidden}
+          autoCorrect={false}
+          {...rest}
+        />
+        {secureTextEntry ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={hidden ? 'Mostrar senha' : 'Ocultar senha'}
+            onPress={() => setHidden((h) => !h)}
+            hitSlop={8}>
+            <ThemedText type="small" themeColor="primary">
+              {hidden ? 'Mostrar' : 'Ocultar'}
+            </ThemedText>
+          </Pressable>
+        ) : null}
+      </View>
+      {error ? <ErrorText>{error}</ErrorText> : null}
+    </View>
+  );
+}
+
+export function ErrorText({ children }: { children: ReactNode }) {
+  return (
+    <ThemedText type="small" themeColor="danger" accessibilityLiveRegion="polite">
+      {children}
+    </ThemedText>
+  );
+}
+
+export function Button({
+  title,
+  onPress,
+  loading,
+  disabled,
+  variant = 'primary',
+  icon,
+}: {
+  title: string;
+  onPress: () => void;
+  loading?: boolean;
+  disabled?: boolean;
+  variant?: 'primary' | 'secondary' | 'danger';
+  icon?: IconName;
+}) {
+  const theme = useTheme();
+  const inactive = disabled || loading;
+  const background =
+    variant === 'primary' ? theme.primary : variant === 'danger' ? theme.danger : 'transparent';
+  const color = variant === 'secondary' ? theme.primary : theme.onPrimary;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!inactive, busy: !!loading }}
+      disabled={inactive}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.button,
+        {
+          backgroundColor: background,
+          borderColor: variant === 'secondary' ? theme.primary : background,
+          opacity: inactive ? 0.5 : pressed ? 0.8 : 1,
+        },
+      ]}>
+      {loading ? (
+        <ActivityIndicator color={color} />
+      ) : (
+        <View style={styles.buttonContent}>
+          {icon ? <Icon name={icon} size={22} color={color} /> : null}
+          <ThemedText style={[styles.buttonText, { color }]}>{title}</ThemedText>
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+export function PasswordRequirements({ password }: { password: string }) {
+  return (
+    <View style={styles.requirements}>
+      {passwordChecks(password).map((check) => (
+        <ThemedText
+          key={check.label}
+          type="small"
+          themeColor={check.ok ? 'text' : 'textSecondary'}>
+          {check.ok ? '✓' : '○'} {check.label}
+        </ThemedText>
+      ))}
+    </View>
+  );
+}
+
+export function SwitchRow({
+  label,
+  value,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  value: boolean;
+  onChange: (v: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <View style={styles.switchRow}>
+      <ThemedText style={styles.flex}>{label}</ThemedText>
+      <Switch value={value} onValueChange={onChange} disabled={disabled} accessibilityLabel={label} />
+    </View>
+  );
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Ocorreu um erro inesperado.';
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  scroll: { flexGrow: 1, justifyContent: 'center', padding: Spacing.four },
+  scrollTop: { justifyContent: 'flex-start', paddingTop: Spacing.three },
+  content: { width: '100%', maxWidth: MaxContentWidth, alignSelf: 'center', gap: Spacing.three },
+  field: { gap: Spacing.one },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    gap: Spacing.two,
+  },
+  input: { flex: 1, fontSize: 16, paddingVertical: Spacing.three },
+  button: {
+    minHeight: 48,
+    borderRadius: Spacing.two,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.four,
+  },
+  buttonText: { fontWeight: 600 },
+  buttonContent: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  requirements: { gap: Spacing.half },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
+});
