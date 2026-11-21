@@ -9,12 +9,15 @@ import {
   Switch,
   TextInput,
   View,
+  type StyleProp,
   type TextInputInstance,
   type TextInputProps,
+  type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from '@/components/icon';
+import { PasswordStrengthMeter } from '@/components/password-strength-meter';
 import { ThemedText } from '@/components/themed-text';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -53,13 +56,23 @@ type TextFieldProps = Omit<TextInputProps, 'ref'> & {
   label: string;
   error?: string | null;
   ref?: Ref<TextInputInstance>;
+  /** Estilo do contêiner (ex.: { flex: 1 } dentro de um FieldRow). */
+  containerStyle?: StyleProp<ViewStyle>;
 };
 
-export function TextField({ label, error, style, secureTextEntry, ref, ...rest }: TextFieldProps) {
+export function TextField({
+  label,
+  error,
+  style,
+  secureTextEntry,
+  ref,
+  containerStyle,
+  ...rest
+}: TextFieldProps) {
   const theme = useTheme();
   const [hidden, setHidden] = useState(true);
   return (
-    <View style={styles.field}>
+    <View style={[styles.field, containerStyle]}>
       <ThemedText type="smallBold">{label}</ThemedText>
       <View
         style={[
@@ -148,9 +161,17 @@ export function Button({
   );
 }
 
-export function PasswordRequirements({ password }: { password: string }) {
+/** Indicador de força + requisitos mínimos da senha. */
+export function PasswordRequirements({
+  password,
+  userInputs,
+}: {
+  password: string;
+  userInputs?: string[];
+}) {
   return (
     <View style={styles.requirements}>
+      <PasswordStrengthMeter password={password} userInputs={userInputs} />
       {passwordChecks(password).map((check) => (
         <ThemedText
           key={check.label}
@@ -161,6 +182,23 @@ export function PasswordRequirements({ password }: { password: string }) {
       ))}
     </View>
   );
+}
+
+/** Grupo de campos com título discreto (ex.: "IDENTIFICAÇÃO"). */
+export function FormSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <View style={styles.section}>
+      <ThemedText type="smallBold" themeColor="textSecondary" style={styles.sectionTitle}>
+        {title.toUpperCase()}
+      </ThemedText>
+      {children}
+    </View>
+  );
+}
+
+/** Campos lado a lado, com a mesma largura. */
+export function FieldRow({ children }: { children: ReactNode }) {
+  return <View style={styles.fieldRow}>{children}</View>;
 }
 
 export function SwitchRow({
@@ -211,6 +249,9 @@ const styles = StyleSheet.create({
   },
   buttonText: { fontWeight: 600 },
   buttonContent: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  requirements: { gap: Spacing.half },
+  requirements: { gap: Spacing.one },
+  section: { gap: Spacing.three, marginBottom: Spacing.two },
+  sectionTitle: { letterSpacing: 0.8 },
+  fieldRow: { flexDirection: 'row', gap: Spacing.three, alignItems: 'flex-start' },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
 });

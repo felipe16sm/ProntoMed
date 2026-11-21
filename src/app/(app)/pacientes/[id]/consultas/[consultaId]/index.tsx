@@ -1,0 +1,93 @@
+import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+
+import { ConsultationDetails } from '@/components/consultations/consultation-details';
+import { ErrorText } from '@/components/form';
+import { ThemedText } from '@/components/themed-text';
+import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { useConsultation } from '@/hooks/use-consultations';
+import { usePatient } from '@/hooks/use-patient';
+import { useTheme } from '@/hooks/use-theme';
+import { formatIsoDate } from '@/utils/format';
+
+function formatTimestamp(value: string) {
+  const date = new Date(value);
+  const time = date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return `${date.toLocaleDateString('pt-BR')} às ${time}`;
+}
+
+export default function ConsultaScreen() {
+  const { id, consultaId } = useLocalSearchParams<{ id: string; consultaId: string }>();
+  const theme = useTheme();
+  const patient = usePatient(id);
+  const consultation = useConsultation(consultaId);
+
+  if (consultation === undefined) {
+    return <ActivityIndicator style={styles.loading} color={theme.primary} />;
+  }
+  // Garante que a consulta pertence ao paciente da rota.
+  if (consultation === null || consultation.patientId !== id) {
+    return (
+      <View style={styles.page}>
+        <ErrorText>Consulta não encontrada.</ErrorText>
+      </View>
+    );
+  }
+
+  const edited = consultation.updatedAt !== consultation.createdAt;
+
+  return (
+    <ScrollView contentContainerStyle={styles.page}>
+      <Stack.Screen
+        options={{
+          headerRight: () => (
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: '/pacientes/[id]/consultas/[consultaId]/editar',
+                  params: { id, consultaId },
+                })
+              }
+              hitSlop={12}
+              style={styles.headerButton}
+              accessibilityRole="button"
+              accessibilityLabel="Editar consulta">
+              <ThemedText style={[styles.headerButtonText, { color: theme.primary }]}>Editar</ThemedText>
+            </Pressable>
+          ),
+        }}
+      />
+
+      <View style={styles.header}>
+        <ThemedText style={styles.date}>{formatIsoDate(consultation.date)}</ThemedText>
+        {patient ? (
+          <ThemedText type="small" themeColor="textSecondary">
+            {patient.name}
+          </ThemedText>
+        ) : null}
+        {edited ? (
+          <ThemedText type="small" themeColor="textSecondary">
+            Editada em {formatTimestamp(consultation.updatedAt)}
+          </ThemedText>
+        ) : null}
+      </View>
+      <ConsultationDetails consultation={consultation} />
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  loading: { marginTop: Spacing.six },
+  page: {
+    padding: Spacing.three,
+    paddingBottom: Spacing.six,
+    gap: Spacing.four,
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    alignSelf: 'center',
+  },
+  header: { gap: Spacing.half },
+  date: { fontSize: 22, lineHeight: 30, fontWeight: 700 },
+  headerButton: { paddingHorizontal: Spacing.two, minHeight: 44, justifyContent: 'center' },
+  headerButtonText: { fontWeight: 600 },
+});

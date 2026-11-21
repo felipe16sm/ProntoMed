@@ -10,6 +10,10 @@ const ICONS = {
   clear: { ios: 'xmark.circle.fill', android: 'close' },
   group: { ios: 'person.2', android: 'group' },
   person: { ios: 'person', android: 'person' },
+  history: { ios: 'clock.arrow.circlepath', android: 'history' },
+  calendar: { ios: 'calendar', android: 'calendar_month' },
+  notes: { ios: 'note.text', android: 'event_note' },
+  expand: { ios: 'chevron.down', android: 'expand_more' },
 } as const;
 
 export type IconName = keyof typeof ICONS;

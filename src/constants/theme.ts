@@ -18,6 +18,8 @@ export const Colors = {
     primarySoft: '#E3F0FD',
     onPrimary: '#ffffff',
     danger: '#D93036',
+    warning: '#C27C0E',
+    success: '#1F8F4E',
     border: '#D9D9E0',
   },
   dark: {
@@ -30,6 +32,8 @@ export const Colors = {
     primarySoft: '#16324F',
     onPrimary: '#ffffff',
     danger: '#FF6369',
+    warning: '#F5B041',
+    success: '#3DD68C',
     border: '#3A3D42',
   },
 } as const;

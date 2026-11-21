@@ -96,7 +96,7 @@ export default function CadastroScreen() {
         returnKeyType="next"
         onSubmitEditing={() => confirmRef.current?.focus()}
       />
-      <PasswordRequirements password={password} />
+      <PasswordRequirements password={password} userInputs={[nome, email]} />
       <TextField
         ref={confirmRef}
         label="Confirmar senha *"

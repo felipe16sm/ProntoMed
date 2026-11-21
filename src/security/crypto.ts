@@ -7,7 +7,7 @@ import {
   digest,
   getRandomBytes,
 } from 'expo-crypto';
-import { pbkdf2 } from 'react-native-quick-crypto';
+import { argon2, pbkdf2 } from 'react-native-quick-crypto';
 
 import { concatBytes, utf8 } from './encoding';
 
@@ -21,7 +21,43 @@ export async function sha256(data: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256, new Uint8Array(data)));
 }
 
-/** PBKDF2-HMAC-SHA256 executado em código nativo (react-native-quick-crypto). */
+export type Argon2idCost = { memoryKiB: number; passes: number; parallelism: number };
+
+/**
+ * Argon2id (RFC 9106) executado em código nativo (OpenSSL 3.6 via react-native-quick-crypto),
+ * fora da thread de JavaScript.
+ * `pepper` entra como o parâmetro "secret" (K) do Argon2, sem combinação manual.
+ */
+export function argon2idKey(
+  secret: string,
+  salt: Uint8Array,
+  cost: Argon2idCost,
+  pepper?: Uint8Array,
+): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    argon2(
+      'argon2id',
+      {
+        message: utf8(secret),
+        nonce: salt,
+        memory: cost.memoryKiB,
+        passes: cost.passes,
+        parallelism: cost.parallelism,
+        tagLength: KEY_LENGTH,
+        secret: pepper,
+      },
+      (err, key) => {
+        if (err || !key || key.length !== KEY_LENGTH) {
+          reject(err ?? new Error('Falha ao derivar a chave.'));
+          return;
+        }
+        resolve(new Uint8Array(key));
+      },
+    );
+  });
+}
+
+/** PBKDF2-HMAC-SHA256 — mantido apenas para ler cadastros antigos (antes do Argon2id). */
 export function pbkdf2Sha256(
   secret: string,
   salt: Uint8Array,
@@ -39,7 +75,7 @@ export function pbkdf2Sha256(
 }
 
 /**
- * Combina a saída da KDF com o "pepper" guardado no Android Keystore.
+ * Formato legado (PBKDF2): combina a saída da KDF com o "pepper" guardado no Android Keystore.
  * Sem o pepper, um atacante que copie apenas os blobs não consegue testar senhas offline.
  */
 export async function combineWithPepper(derived: Uint8Array, pepper: Uint8Array) {

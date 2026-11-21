@@ -1,6 +1,5 @@
 import { Link } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import type { TextInputInstance } from 'react-native';
 
 import { BrandHeader } from '@/components/brand-header';
 import { Button, ErrorText, FormScreen, TextField, errorMessage } from '@/components/form';
@@ -11,12 +10,10 @@ import { useVault } from '@/security/vault-context';
 
 export default function LoginScreen() {
   const { unlockWithPassword, unlockWithBiometrics, biometricsEnabled } = useVault();
-  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const { locked, secondsLeft, handleError } = useLockout();
-  const passwordRef = useRef<TextInputInstance>(null);
   const autoPrompted = useRef(false);
 
   async function handleBiometrics(automatic = false) {
@@ -40,14 +37,14 @@ export default function LoginScreen() {
   }, [biometricsEnabled]);
 
   async function handleSubmit() {
-    if (!email.trim() || !password) {
-      setError('Informe e-mail e senha.');
+    if (!password) {
+      setError('Informe sua senha.');
       return;
     }
     setSubmitting(true);
     setError(null);
     try {
-      await unlockWithPassword(email, password);
+      await unlockWithPassword(password);
     } catch (e) {
       handleError(e);
       setError(errorMessage(e));
@@ -61,18 +58,6 @@ export default function LoginScreen() {
       <BrandHeader subtitle="Entre para desbloquear os prontuários." />
 
       <TextField
-        label="E-mail"
-        value={email}
-        onChangeText={setEmail}
-        autoCapitalize="none"
-        autoComplete="email"
-        keyboardType="email-address"
-        textContentType="username"
-        returnKeyType="next"
-        onSubmitEditing={() => passwordRef.current?.focus()}
-      />
-      <TextField
-        ref={passwordRef}
         label="Senha"
         value={password}
         onChangeText={setPassword}
@@ -82,6 +67,7 @@ export default function LoginScreen() {
         textContentType="password"
         returnKeyType="done"
         onSubmitEditing={handleSubmit}
+        autoFocus={!biometricsEnabled}
       />
 
       {locked ? (

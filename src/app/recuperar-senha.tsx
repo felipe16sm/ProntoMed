@@ -15,7 +15,7 @@ import { validatePassword } from '@/security/validation';
 import { useVault } from '@/security/vault-context';
 
 export default function RecuperarSenhaScreen() {
-  const { resetPasswordWithRecoveryCode } = useVault();
+  const { resetPasswordWithRecoveryCode, email } = useVault();
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -69,7 +69,7 @@ export default function RecuperarSenhaScreen() {
         autoComplete="new-password"
         textContentType="newPassword"
       />
-      <PasswordRequirements password={password} />
+      <PasswordRequirements password={password} userInputs={email ? [email] : []} />
       <TextField
         label="Confirmar nova senha"
         value={confirm}
