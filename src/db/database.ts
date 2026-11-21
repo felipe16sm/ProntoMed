@@ -36,6 +36,25 @@ const MIGRATIONS: string[] = [
    CREATE INDEX idx_patients_created_at ON patients (created_at DESC);
    CREATE INDEX idx_patients_name_search ON patients (name_search);
    CREATE UNIQUE INDEX idx_patients_cpf ON patients (cpf) WHERE cpf IS NOT NULL;`,
+  // v3 — consultas (histórico do paciente)
+  // date: AAAA-MM-DD (data da consulta, escolhida pelo médico); medidas opcionais.
+  `CREATE TABLE consultations (
+     id TEXT PRIMARY KEY NOT NULL,
+     patient_id TEXT NOT NULL REFERENCES patients (id) ON DELETE RESTRICT,
+     date TEXT NOT NULL,
+     weight_kg REAL CHECK (weight_kg IS NULL OR weight_kg > 0),
+     height_cm REAL CHECK (height_cm IS NULL OR height_cm > 0),
+     bp_systolic INTEGER CHECK (bp_systolic IS NULL OR bp_systolic > 0),
+     bp_diastolic INTEGER CHECK (bp_diastolic IS NULL OR bp_diastolic > 0),
+     heart_rate INTEGER CHECK (heart_rate IS NULL OR heart_rate > 0),
+     temperature_c REAL CHECK (temperature_c IS NULL OR temperature_c > 0),
+     assessment TEXT,
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL,
+     CHECK ((bp_systolic IS NULL) = (bp_diastolic IS NULL))
+   );
+   CREATE INDEX idx_consultations_patient_date
+     ON consultations (patient_id, date DESC, created_at DESC);`,
 ];
 
 /**

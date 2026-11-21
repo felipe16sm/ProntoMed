@@ -15,6 +15,7 @@ import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { getMedico, setGoogleLink, type Medico } from '@/db/medico-repository';
 import { formatWait, useLockout } from '@/hooks/use-lockout';
+import { useMedico } from '@/hooks/use-medico';
 import { isGoogleConfigured, linkGoogleAccount } from '@/security/google-link';
 import { validatePassword } from '@/security/validation';
 import * as vault from '@/security/vault';
@@ -208,6 +209,9 @@ function GoogleSection({ medico, onChange }: { medico: Medico; onChange: () => P
 }
 
 function ChangePasswordSection() {
+  const { email } = useVault();
+  const medico = useMedico();
+  const userInputs = [email, medico?.nome].filter((v): v is string => Boolean(v));
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -241,7 +245,7 @@ function ChangePasswordSection() {
     <Section title="Alterar senha">
       <TextField label="Senha atual" value={current} onChangeText={setCurrent} secureTextEntry autoCapitalize="none" autoComplete="current-password" />
       <TextField label="Nova senha" value={next} onChangeText={setNext} secureTextEntry autoCapitalize="none" autoComplete="new-password" />
-      <PasswordRequirements password={next} />
+      <PasswordRequirements password={next} userInputs={userInputs} />
       <TextField label="Confirmar nova senha" value={confirm} onChangeText={setConfirm} secureTextEntry autoCapitalize="none" autoComplete="new-password" />
       {success ? <ThemedText type="small">Senha alterada.</ThemedText> : null}
       <LockoutOrError locked={locked} secondsLeft={secondsLeft} error={error} />

@@ -1,11 +1,10 @@
 import { router } from 'expo-router';
-import { useRef, useState, type ReactNode } from 'react';
-import { StyleSheet, View, type TextInputInstance } from 'react-native';
+import { useRef, useState } from 'react';
+import type { TextInputInstance } from 'react-native';
 
-import { Button, ErrorText, FormScreen, TextField } from '@/components/form';
+import { Button, ErrorText, FormScreen, FormSection, TextField } from '@/components/form';
 import { SexSelector } from '@/components/patients/sex-selector';
 import { ThemedText } from '@/components/themed-text';
-import { Spacing } from '@/constants/theme';
 import { PatientRepositoryError, createPatient } from '@/db/patient-repository';
 import { useDatabase } from '@/security/vault-context';
 import { maskCpf, maskDate, maskPhone } from '@/utils/format';
@@ -86,7 +85,7 @@ export default function NovoPacienteScreen() {
 
   return (
     <FormScreen withHeader>
-      <Section title="Identificação">
+      <FormSection title="Identificação">
         <TextField
           label="Nome completo *"
           value={values.name}
@@ -116,9 +115,9 @@ export default function NovoPacienteScreen() {
           {...NO_AUTOFILL}
         />
         <SexSelector value={values.sex} onChange={(v) => setField('sex', v)} />
-      </Section>
+      </FormSection>
 
-      <Section title="Contato">
+      <FormSection title="Contato">
         <TextField
           ref={phoneRef}
           label="Telefone"
@@ -149,9 +148,9 @@ export default function NovoPacienteScreen() {
           submitBehavior="submit"
           {...NO_AUTOFILL}
         />
-      </Section>
+      </FormSection>
 
-      <Section title="Documento">
+      <FormSection title="Documento">
         <TextField
           ref={cpfRef}
           label="CPF"
@@ -166,7 +165,7 @@ export default function NovoPacienteScreen() {
           onSubmitEditing={handleSave}
           {...NO_AUTOFILL}
         />
-      </Section>
+      </FormSection>
 
       <ThemedText type="small" themeColor="textSecondary">
         * Campo obrigatório. Os demais podem ser preenchidos depois.
@@ -176,19 +175,3 @@ export default function NovoPacienteScreen() {
     </FormScreen>
   );
 }
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <View style={styles.section}>
-      <ThemedText type="smallBold" themeColor="textSecondary" style={styles.sectionTitle}>
-        {title.toUpperCase()}
-      </ThemedText>
-      {children}
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  section: { gap: Spacing.three, marginBottom: Spacing.two },
-  sectionTitle: { letterSpacing: 0.8 },
-});

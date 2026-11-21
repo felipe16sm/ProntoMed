@@ -14,7 +14,14 @@ export default function AppLayout() {
       }}>
       <Stack.Screen name="index" options={{ headerShown: false, title: 'Pacientes' }} />
       <Stack.Screen name="pacientes/novo" options={{ title: 'Novo paciente' }} />
-      <Stack.Screen name="pacientes/[id]" options={{ title: 'Paciente' }} />
+      <Stack.Screen name="pacientes/[id]/index" options={{ title: 'Paciente' }} />
+      <Stack.Screen name="pacientes/[id]/consultas/index" options={{ title: 'Histórico de consultas' }} />
+      <Stack.Screen name="pacientes/[id]/consultas/nova" options={{ title: 'Nova consulta' }} />
+      <Stack.Screen name="pacientes/[id]/consultas/[consultaId]/index" options={{ title: 'Consulta' }} />
+      <Stack.Screen
+        name="pacientes/[id]/consultas/[consultaId]/editar"
+        options={{ title: 'Editar consulta' }}
+      />
       <Stack.Screen name="conta" options={{ title: 'Conta e segurança' }} />
     </Stack>
   );

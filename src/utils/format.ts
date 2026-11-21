@@ -97,3 +97,33 @@ export function formatIsoDate(value: string): string {
 export function formatTimestampDate(value: string): string {
   return new Date(value).toLocaleDateString('pt-BR');
 }
+
+// ───────── números (padrão brasileiro: vírgula decimal) ─────────
+
+/** Mantém dígitos e uma única vírgula (o ponto é convertido), com até `decimals` casas. */
+export function maskDecimal(value: string, decimals = 1): string {
+  const cleaned = value.replace(/\./g, ',').replace(/[^\d,]/g, '');
+  const [int, ...rest] = cleaned.split(',');
+  if (rest.length === 0 || decimals === 0) return int.slice(0, 4);
+  return `${int.slice(0, 4)},${rest.join('').slice(0, decimals)}`;
+}
+
+/** "72,5" → 72.5; vazio → null; inválido → NaN. */
+export function parseDecimal(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (!/^\d+(,\d+)?$/.test(trimmed)) return Number.NaN;
+  return Number(trimmed.replace(',', '.'));
+}
+
+/** 72.5 → "72,5" (sem zeros desnecessários). */
+export function formatDecimal(value: number, decimals = 1): string {
+  return String(Number(value.toFixed(decimals))).replace('.', ',');
+}
+
+/** Índice de massa corporal (kg/m²), ou null se faltar peso ou altura. */
+export function bodyMassIndex(weightKg: number | null, heightCm: number | null): number | null {
+  if (!weightKg || !heightCm) return null;
+  const meters = heightCm / 100;
+  return weightKg / (meters * meters);
+}

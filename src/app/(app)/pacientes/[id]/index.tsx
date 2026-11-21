@@ -1,37 +1,21 @@
-import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 
-import { ErrorText } from '@/components/form';
+import { Button, ErrorText } from '@/components/form';
 import { PatientAvatar } from '@/components/patients/patient-avatar';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
-import { getPatientById } from '@/db/patient-repository';
+import { usePatient } from '@/hooks/use-patient';
 import { useTheme } from '@/hooks/use-theme';
-import { useDatabase } from '@/security/vault-context';
-import { SEX_OPTIONS, type Patient } from '@/types/patient';
+import { SEX_OPTIONS } from '@/types/patient';
 import { formatIsoDate, formatTimestampDate, maskCpf, maskPhone } from '@/utils/format';
 
-/**
- * Detalhes do paciente — versão inicial, apenas com os dados cadastrais.
- * O prontuário (consultas, histórico clínico) será adicionado em etapas futuras.
- */
+/** Detalhes do paciente: dados cadastrais e acesso ao histórico de consultas. */
 export default function PacienteScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const db = useDatabase();
   const theme = useTheme();
-  const [patient, setPatient] = useState<Patient | null | undefined>(undefined);
-
-  useEffect(() => {
-    let active = true;
-    getPatientById(db, id)
-      .then((p) => active && setPatient(p))
-      .catch(() => active && setPatient(null));
-    return () => {
-      active = false;
-    };
-  }, [db, id]);
+  const patient = usePatient(id);
 
   if (patient === undefined) {
     return <ActivityIndicator style={styles.loading} color={theme.primary} />;
@@ -63,6 +47,12 @@ export default function PacienteScreen() {
         </ThemedText>
       </View>
 
+      <Button
+        title="Histórico de consultas"
+        icon="history"
+        onPress={() => router.push({ pathname: '/pacientes/[id]/consultas', params: { id: patient.id } })}
+      />
+
       <ThemedView type="backgroundElement" style={styles.card}>
         {rows.map(([label, value]) => (
           <View key={label} style={styles.row}>
@@ -73,11 +63,6 @@ export default function PacienteScreen() {
           </View>
         ))}
       </ThemedView>
-
-      <ThemedText type="small" themeColor="textSecondary" style={styles.note}>
-        O prontuário do paciente (consultas e histórico clínico) estará disponível nas próximas
-        versões.
-      </ThemedText>
     </ScrollView>
   );
 }
@@ -96,5 +81,4 @@ const styles = StyleSheet.create({
   card: { borderRadius: 16, padding: Spacing.three, gap: Spacing.three },
   row: { gap: Spacing.half },
   value: { fontWeight: 500 },
-  note: { textAlign: 'center' },
 });

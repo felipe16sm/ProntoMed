@@ -28,7 +28,7 @@ type VaultContextValue = {
   pendingRecoveryCode: string | null;
   biometricsEnabled: boolean;
   register: (input: { nome: string; email: string; password: string }) => Promise<void>;
-  unlockWithPassword: (email: string, password: string) => Promise<void>;
+  unlockWithPassword: (password: string) => Promise<void>;
   unlockWithBiometrics: () => Promise<void>;
   resetPasswordWithRecoveryCode: (code: string, newPassword: string) => Promise<void>;
   acknowledgeRecoveryCode: (options: { enableBiometrics: boolean }) => Promise<void>;
@@ -128,8 +128,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       register: async (input) => {
         startRecoveryCodeStep(await vault.register(input));
       },
-      unlockWithPassword: async (inputEmail, password) => {
-        openSession(await vault.unlockWithPassword(inputEmail, password));
+      unlockWithPassword: async (password) => {
+        openSession(await vault.unlockWithPassword(password));
         transition('unlocked');
       },
       unlockWithBiometrics: async () => {
