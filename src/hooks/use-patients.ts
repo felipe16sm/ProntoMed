@@ -8,10 +8,11 @@ import type { PatientListItem } from '@/types/patient';
 const SEARCH_DEBOUNCE_MS = 200;
 
 /**
- * Lista de pacientes com busca por nome.
+ * Lista de pacientes com busca por nome e, opcionalmente, só os de um profissional
+ * (`professionalId`: cadastrados ou atendidos por ele; `null` = todos).
  * Recarrega sempre que a tela volta ao foco (ex.: depois de cadastrar um paciente).
  */
-export function usePatients(search: string) {
+export function usePatients(search: string, professionalId: string | null = null) {
   const db = useDatabase();
   const [patients, setPatients] = useState<PatientListItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -33,7 +34,7 @@ export function usePatients(search: string) {
 
   useEffect(() => {
     let active = true;
-    Promise.all([listPatients(db, { search: debounced }), countPatients(db)])
+    Promise.all([listPatients(db, { search: debounced, professionalId }), countPatients(db)])
       .then(([items, count]) => {
         if (!active) return;
         setPatients(items);
@@ -50,7 +51,7 @@ export function usePatients(search: string) {
     return () => {
       active = false;
     };
-  }, [db, debounced, focusCount]);
+  }, [db, debounced, professionalId, focusCount]);
 
   return { patients, total, loading, error, searching: debounced.trim().length > 0 };
 }

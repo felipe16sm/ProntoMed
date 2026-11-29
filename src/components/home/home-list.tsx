@@ -13,6 +13,7 @@ export function HomeList<T extends { id: string }>({
   search,
   onSearch,
   searchPlaceholder,
+  filters,
   title,
   items,
   renderItem,
@@ -25,6 +26,8 @@ export function HomeList<T extends { id: string }>({
   search: string;
   onSearch: (value: string) => void;
   searchPlaceholder: string;
+  /** Filtros extras exibidos abaixo da busca (ex.: por profissional). */
+  filters?: ReactElement;
   title: string;
   items: T[];
   renderItem: ListRenderItem<T>;
@@ -39,6 +42,7 @@ export function HomeList<T extends { id: string }>({
     <>
       <View style={styles.page}>
         <SearchField value={search} onChangeText={onSearch} placeholder={searchPlaceholder} />
+        {filters}
         <ThemedText style={styles.title}>{title}</ThemedText>
         <FlatList
           style={styles.flex}

@@ -1,23 +1,40 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ConsultationListItem } from '@/components/consultations/consultation-list-item';
 import { Button, ErrorText } from '@/components/form';
 import { EmptyState } from '@/components/patients/empty-state';
+import { ProfessionalFilter } from '@/components/professionals/professional-filter';
 import { ThemedText } from '@/components/themed-text';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useConsultations } from '@/hooks/use-consultations';
 import { usePatient } from '@/hooks/use-patient';
 import { useTheme } from '@/hooks/use-theme';
+import { useCurrentAccount } from '@/security/vault-context';
 import type { ConsultationListItem as Item } from '@/types/consultation';
 
 export default function HistoricoConsultasScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const theme = useTheme();
   const patient = usePatient(id);
+  const account = useCurrentAccount();
   const { consultations, loading, error } = useConsultations(id);
+  // null = todas; senão, só as consultas registradas pelo profissional escolhido.
+  const [professionalId, setProfessionalId] = useState<string | null>(null);
+
+  // Só oferece no filtro os profissionais que atenderam este paciente.
+  const authors = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const c of consultations) {
+      if (c.professionalId) byId.set(c.professionalId, c.authorName ?? 'Profissional');
+    }
+    return [...byId].map(([pid, name]) => ({ id: pid, name }));
+  }, [consultations]);
+  const visible = professionalId
+    ? consultations.filter((c) => c.professionalId === professionalId)
+    : consultations;
 
   const openConsultation = useCallback(
     (consultaId: string) => {
@@ -31,14 +48,14 @@ export default function HistoricoConsultasScreen() {
     [openConsultation],
   );
 
-  const count = consultations.length;
+  const count = visible.length;
 
   return (
     <View style={[styles.flex, { backgroundColor: theme.background }]}>
       <FlatList
         style={styles.flex}
         contentContainerStyle={styles.content}
-        data={consultations}
+        data={visible}
         keyExtractor={(item) => item.id}
         renderItem={renderItem}
         ItemSeparatorComponent={Separator}
@@ -49,8 +66,19 @@ export default function HistoricoConsultasScreen() {
             </ThemedText>
             {!loading && count > 0 ? (
               <ThemedText type="small" themeColor="textSecondary">
-                {count === 1 ? '1 consulta registrada' : `${count} consultas registradas`}
+                {count === 1 ? '1 consulta' : `${count} consultas`}
+                {professionalId ? ' deste profissional' : ' registradas'}
               </ThemedText>
+            ) : null}
+            {authors.length > 1 ? (
+              <View style={styles.filter}>
+                <ProfessionalFilter
+                  professionals={authors}
+                  currentId={account.id}
+                  value={professionalId}
+                  onChange={setProfessionalId}
+                />
+              </View>
             ) : null}
           </View>
         }
@@ -59,6 +87,12 @@ export default function HistoricoConsultasScreen() {
             <ActivityIndicator style={styles.loading} color={theme.primary} />
           ) : error ? (
             <ErrorText>{error}</ErrorText>
+          ) : professionalId ? (
+            <EmptyState
+              icon="notes"
+              title="Nenhuma consulta deste profissional"
+              message="Toque em “Todos” para ver o histórico completo."
+            />
           ) : (
             <EmptyState
               icon="notes"
@@ -100,6 +134,7 @@ const styles = StyleSheet.create({
   },
   header: { gap: Spacing.half, marginBottom: Spacing.three },
   patientName: { fontSize: 20, lineHeight: 28, fontWeight: 700 },
+  filter: { marginTop: Spacing.two },
   separator: { height: Spacing.two },
   loading: { marginTop: Spacing.five },
   footer: { borderTopWidth: StyleSheet.hairlineWidth },

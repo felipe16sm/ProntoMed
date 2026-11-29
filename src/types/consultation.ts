@@ -42,7 +42,13 @@ export type Consultation = {
 };
 
 /** Item da listagem do histórico: só a data (o detalhamento abre em outra tela). */
-export type ConsultationListItem = Pick<Consultation, 'id' | 'date' | 'createdAt' | 'isTest'>;
+export type ConsultationListItem = Pick<
+  Consultation,
+  'id' | 'date' | 'createdAt' | 'isTest' | 'professionalId'
+> & {
+  /** Nome do profissional que registrou (usado no filtro; a linha da lista mostra só a data). */
+  authorName: string | null;
+};
 
 /** Dados já validados e normalizados para gravação. */
 export type ConsultationInput = Omit<

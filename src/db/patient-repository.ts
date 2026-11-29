@@ -76,26 +76,31 @@ function escapeLike(value: string): string {
 
 /**
  * Lista pacientes, dos cadastros mais recentes para os mais antigos.
- * Com `search`, filtra pelo nome ignorando maiúsculas/minúsculas e acentos.
+ * - `search`: filtra pelo nome ignorando maiúsculas/minúsculas e acentos.
+ * - `professionalId`: só pacientes do profissional, isto é, que ele cadastrou ou atendeu
+ *   (ao menos uma consulta registrada por ele).
  */
 export async function listPatients(
   db: Database,
-  options: { search?: string; limit?: number } = {},
+  options: { search?: string; professionalId?: string | null; limit?: number } = {},
 ): Promise<PatientListItem[]> {
   const term = normalizeForSearch(options.search ?? '');
-  const limit = options.limit ?? 500;
-  const rows = term
-    ? await db.getAllAsync<Pick<PatientRow, 'id' | 'name' | 'created_at' | 'is_test'>>(
-        `SELECT id, name, created_at, is_test FROM patients
-          WHERE name_search LIKE ? ESCAPE '\\'
-          ORDER BY created_at DESC LIMIT ?;`,
-        `%${escapeLike(term)}%`,
-        limit,
-      )
-    : await db.getAllAsync<Pick<PatientRow, 'id' | 'name' | 'created_at' | 'is_test'>>(
-        'SELECT id, name, created_at, is_test FROM patients ORDER BY created_at DESC LIMIT ?;',
-        limit,
-      );
+  const professionalId = options.professionalId ?? null;
+  const rows = await db.getAllAsync<Pick<PatientRow, 'id' | 'name' | 'created_at' | 'is_test'>>(
+    `SELECT p.id, p.name, p.created_at, p.is_test FROM patients p
+      WHERE (? = '' OR p.name_search LIKE ? ESCAPE '\\')
+        AND (? IS NULL
+             OR p.created_by = ?
+             OR EXISTS (SELECT 1 FROM consultations c
+                         WHERE c.patient_id = p.id AND c.professional_id = ?))
+      ORDER BY p.created_at DESC LIMIT ?;`,
+    term,
+    `%${escapeLike(term)}%`,
+    professionalId,
+    professionalId,
+    professionalId,
+    options.limit ?? 500,
+  );
   return rows.map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at, isTest: r.is_test === 1 }));
 }
 

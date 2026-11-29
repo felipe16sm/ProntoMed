@@ -73,13 +73,29 @@ export async function listConsultations(
   db: Database,
   patientId: string,
 ): Promise<ConsultationListItem[]> {
-  const rows = await db.getAllAsync<{ id: string; date: string; created_at: string; is_test: number }>(
-    `SELECT id, date, created_at, is_test FROM consultations
-      WHERE patient_id = ?
-      ORDER BY date DESC, created_at DESC;`,
+  const rows = await db.getAllAsync<{
+    id: string;
+    date: string;
+    created_at: string;
+    is_test: number;
+    professional_id: string | null;
+    author_name: string | null;
+  }>(
+    `SELECT c.id, c.date, c.created_at, c.is_test, c.professional_id, p.name AS author_name
+       FROM consultations c
+       LEFT JOIN professionals p ON p.id = c.professional_id
+      WHERE c.patient_id = ?
+      ORDER BY c.date DESC, c.created_at DESC;`,
     patientId,
   );
-  return rows.map((r) => ({ id: r.id, date: r.date, createdAt: r.created_at, isTest: r.is_test === 1 }));
+  return rows.map((r) => ({
+    id: r.id,
+    date: r.date,
+    createdAt: r.created_at,
+    isTest: r.is_test === 1,
+    professionalId: r.professional_id,
+    authorName: r.author_name,
+  }));
 }
 
 export async function getConsultationById(db: Database, id: string): Promise<Consultation | null> {
