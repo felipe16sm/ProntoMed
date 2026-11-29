@@ -1,29 +1,43 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { ErrorText } from '@/components/form';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { SEX_OPTIONS, type Sex } from '@/types/patient';
 
-/** Seleção opcional: tocar de novo na opção marcada desmarca. */
-export function SexSelector({ value, onChange }: { value: Sex | null; onChange: (v: Sex | null) => void }) {
+/** Seleção única em "chips". Com `allowDeselect`, tocar de novo na opção marcada desmarca. */
+export function ChipGroup<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+  allowDeselect = false,
+  error,
+}: {
+  label: string;
+  options: { value: T; label: string }[];
+  value: T | null;
+  onChange: (value: T | null) => void;
+  allowDeselect?: boolean;
+  error?: string | null;
+}) {
   const theme = useTheme();
   return (
     <View style={styles.field}>
-      <ThemedText type="smallBold">Sexo</ThemedText>
-      <View style={styles.row} accessibilityRole="radiogroup">
-        {SEX_OPTIONS.map((option) => {
+      <ThemedText type="smallBold">{label}</ThemedText>
+      <View style={styles.row} accessibilityRole="radiogroup" accessibilityLabel={label}>
+        {options.map((option) => {
           const selected = value === option.value;
           return (
             <Pressable
               key={option.value}
-              onPress={() => onChange(selected ? null : option.value)}
+              onPress={() => onChange(selected && allowDeselect ? null : option.value)}
               accessibilityRole="radio"
               accessibilityState={{ checked: selected }}
               style={[
                 styles.chip,
                 {
-                  borderColor: selected ? theme.primary : theme.border,
+                  borderColor: selected ? theme.primary : error ? theme.danger : theme.border,
                   backgroundColor: selected ? theme.primarySoft : theme.backgroundElement,
                 },
               ]}>
@@ -36,6 +50,7 @@ export function SexSelector({ value, onChange }: { value: Sex | null; onChange: 
           );
         })}
       </View>
+      {error ? <ErrorText>{error}</ErrorText> : null}
     </View>
   );
 }

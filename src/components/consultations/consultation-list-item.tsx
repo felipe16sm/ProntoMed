@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 
 import { Icon } from '@/components/icon';
+import { TestBadge } from '@/components/test-badge';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -32,6 +33,7 @@ export const ConsultationListItem = memo(function ConsultationListItem({
       ]}>
       <Icon name="calendar" size={22} color={theme.primary} />
       <ThemedText style={styles.date}>{date}</ThemedText>
+      <TestBadge show={consultation.isTest} />
       <Icon name="chevronRight" size={22} color={theme.textSecondary} />
     </Pressable>
   );

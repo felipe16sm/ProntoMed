@@ -11,28 +11,36 @@ import {
 import { AppState } from 'react-native';
 
 import type { Database } from '@/db/database';
+import type { AccountSummary, Profession } from '@/types/professional';
 
-import { wipe } from './encoding';
 import * as vault from './vault';
 
-/** Tempo em segundo plano após o qual o app é bloqueado. */
+/** Tempo em segundo plano após o qual a sessão é encerrada. */
 const AUTO_LOCK_MS = 2 * 60_000;
 
+/** Tempo para as telas protegidas desmontarem antes de limpar a sessão ao sair. */
+const SESSION_TEARDOWN_DELAY_MS = 500;
+
 export type VaultStatus = 'loading' | 'unregistered' | 'locked' | 'recovery-code' | 'unlocked';
+
+type NewAccount = { name: string; profession: Profession; username: string; password: string };
 
 type VaultContextValue = {
   status: VaultStatus;
   db: Database | null;
-  email: string | null;
+  /** Profissional logado (null fora de uma sessão). */
+  account: AccountSummary | null;
+  /** Contas cadastradas, para o autocompletar do login. */
+  accounts: AccountSummary[];
   /** Código de recuperação a ser exibido (somente no status 'recovery-code'). */
   pendingRecoveryCode: string | null;
-  biometricsEnabled: boolean;
-  register: (input: { nome: string; email: string; password: string }) => Promise<void>;
-  unlockWithPassword: (password: string) => Promise<void>;
-  unlockWithBiometrics: () => Promise<void>;
-  resetPasswordWithRecoveryCode: (code: string, newPassword: string) => Promise<void>;
-  acknowledgeRecoveryCode: (options: { enableBiometrics: boolean }) => Promise<void>;
-  refreshBiometrics: () => Promise<void>;
+  registerFirstAccount: (input: NewAccount) => Promise<void>;
+  unlockWithPassword: (accountId: string, password: string) => Promise<void>;
+  resetPasswordWithRecoveryCode: (accountId: string, code: string, newPassword: string) => Promise<void>;
+  acknowledgeRecoveryCode: () => void;
+  /** Recarrega a lista de contas (ex.: depois de cadastrar um profissional). */
+  refreshAccounts: () => Promise<void>;
+  /** Encerra a sessão e volta ao login. */
   lock: () => Promise<void>;
 };
 
@@ -41,13 +49,10 @@ const VaultContext = createContext<VaultContextValue | null>(null);
 export function VaultProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<VaultStatus>('loading');
   const [db, setDb] = useState<Database | null>(null);
-  const [email, setEmail] = useState<string | null>(null);
+  const [account, setAccount] = useState<AccountSummary | null>(null);
+  const [accounts, setAccounts] = useState<AccountSummary[]>([]);
   const [pendingRecoveryCode, setPendingRecoveryCode] = useState<string | null>(null);
-  const [biometricsEnabled, setBiometricsEnabled] = useState(false);
 
-  // A DEK só é mantida (fora do estado React) enquanto o código de recuperação está na tela,
-  // para permitir ativar a biometria sem pedir a senha de novo.
-  const pendingDek = useRef<Uint8Array | null>(null);
   const dbRef = useRef<Database | null>(null);
   const statusRef = useRef<VaultStatus>('loading');
   const backgroundSince = useRef<number | null>(null);
@@ -57,39 +62,50 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     setStatus(next);
   }, []);
 
-  const refreshBiometrics = useCallback(async () => {
-    setBiometricsEnabled(await vault.isBiometricsEnabled());
+  const refreshAccounts = useCallback(async () => {
+    setAccounts(await vault.listAccounts());
   }, []);
 
-  const openSession = useCallback(
-    (result: vault.UnlockResult) => {
-      dbRef.current = result.db;
-      setDb(result.db);
-      setEmail(result.email);
-    },
-    [],
-  );
+  // Identifica a sessão atual, para que uma limpeza atrasada não apague uma sessão nova.
+  const sessionRef = useRef(0);
+
+  const openSession = useCallback((result: vault.UnlockResult) => {
+    sessionRef.current += 1;
+    dbRef.current = result.db;
+    setDb(result.db);
+    setAccount(result.account);
+  }, []);
 
   const lock = useCallback(async () => {
-    wipe(pendingDek.current);
-    pendingDek.current = null;
-    setPendingRecoveryCode(null);
     const current = dbRef.current;
+    const session = sessionRef.current;
     dbRef.current = null;
-    setDb(null);
+    setPendingRecoveryCode(null);
+    await refreshAccounts();
+
+    // 1º sai das telas protegidas (volta ao login)...
     transition((await vault.isRegistered()) ? 'locked' : 'unregistered');
-    await current?.closeAsync().catch(() => {});
-  }, [transition]);
+
+    // ...e só depois que elas desmontarem limpa a sessão e fecha o banco. Limpar antes faria as
+    // telas ainda montadas renderizarem sem profissional/banco (useCurrentAccount/useDatabase).
+    setTimeout(() => {
+      if (sessionRef.current !== session) return; // já houve um novo login
+      setDb(null);
+      setAccount(null);
+      void current?.closeAsync().catch(() => {});
+    }, SESSION_TEARDOWN_DELAY_MS);
+  }, [refreshAccounts, transition]);
 
   useEffect(() => {
     (async () => {
-      const [registered] = await Promise.all([vault.isRegistered(), refreshBiometrics()]);
-      if (registered) setEmail(await vault.getRegisteredEmail());
+      await vault.cleanupLegacyKeys();
+      const registered = await vault.isRegistered();
+      await refreshAccounts();
       transition(registered ? 'locked' : 'unregistered');
     })();
-  }, [refreshBiometrics, transition]);
+  }, [refreshAccounts, transition]);
 
-  // Bloqueio automático após um período em segundo plano.
+  // Encerra a sessão após um período em segundo plano.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'background') {
@@ -107,51 +123,38 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [lock]);
 
   const startRecoveryCodeStep = useCallback(
-    (result: vault.SetupResult) => {
+    async (result: vault.SetupResult) => {
       openSession(result);
-      pendingDek.current = result.dek;
       setPendingRecoveryCode(result.recoveryCode);
+      await refreshAccounts();
       transition('recovery-code');
     },
-    [openSession, transition],
+    [openSession, refreshAccounts, transition],
   );
 
   const value = useMemo<VaultContextValue>(
     () => ({
       status,
       db,
-      email,
+      account,
+      accounts,
       pendingRecoveryCode,
-      biometricsEnabled,
-      refreshBiometrics,
+      refreshAccounts,
       lock,
-      register: async (input) => {
-        startRecoveryCodeStep(await vault.register(input));
+      registerFirstAccount: async (input) => {
+        await startRecoveryCodeStep(await vault.registerFirstAccount(input));
       },
-      unlockWithPassword: async (password) => {
-        openSession(await vault.unlockWithPassword(password));
+      unlockWithPassword: async (accountId, password) => {
+        openSession(await vault.unlockWithPassword(accountId, password));
+        await refreshAccounts(); // nome/área podem ter sido atualizados na migração
         transition('unlocked');
       },
-      unlockWithBiometrics: async () => {
-        try {
-          openSession(await vault.unlockWithBiometrics());
-          transition('unlocked');
-        } finally {
-          await refreshBiometrics();
-        }
+      resetPasswordWithRecoveryCode: async (accountId, code, newPassword) => {
+        await startRecoveryCodeStep(
+          await vault.resetPasswordWithRecoveryCode(accountId, code, newPassword),
+        );
       },
-      resetPasswordWithRecoveryCode: async (code, newPassword) => {
-        startRecoveryCodeStep(await vault.resetPasswordWithRecoveryCode(code, newPassword));
-      },
-      acknowledgeRecoveryCode: async ({ enableBiometrics }) => {
-        const dek = pendingDek.current;
-        if (enableBiometrics && dek) {
-          // Se falhar (ex.: prompt cancelado), o erro sobe e o usuário continua na tela.
-          await vault.enableBiometrics(dek);
-          await refreshBiometrics();
-        }
-        wipe(dek);
-        pendingDek.current = null;
+      acknowledgeRecoveryCode: () => {
         setPendingRecoveryCode(null);
         transition('unlocked');
       },
@@ -159,10 +162,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     [
       status,
       db,
-      email,
+      account,
+      accounts,
       pendingRecoveryCode,
-      biometricsEnabled,
-      refreshBiometrics,
+      refreshAccounts,
       lock,
       openSession,
       startRecoveryCodeStep,
@@ -184,4 +187,11 @@ export function useDatabase(): Database {
   const { db } = useVault();
   if (!db) throw new Error('Banco de dados bloqueado.');
   return db;
+}
+
+/** Profissional logado. Só deve ser usado em telas protegidas. */
+export function useCurrentAccount(): AccountSummary {
+  const { account } = useVault();
+  if (!account) throw new Error('Nenhum profissional logado.');
+  return account;
 }

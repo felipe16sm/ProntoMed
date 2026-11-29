@@ -1,177 +1,49 @@
-import { router } from 'expo-router';
-import { useRef, useState } from 'react';
-import type { TextInputInstance } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { ActivityIndicator } from 'react-native';
 
-import { Button, ErrorText, FormScreen, FormSection, TextField } from '@/components/form';
-import { SexSelector } from '@/components/patients/sex-selector';
-import { ThemedText } from '@/components/themed-text';
-import { PatientRepositoryError, createPatient } from '@/db/patient-repository';
-import { useDatabase } from '@/security/vault-context';
-import { maskCpf, maskDate, maskPhone } from '@/utils/format';
-import {
-  EMPTY_PATIENT_FORM,
-  validateBirthDate,
-  validateCpf,
-  validateName,
-  validateOptionalEmail,
-  validatePatientForm,
-  validatePhone,
-  type PatientFormErrors,
-  type PatientFormValues,
-} from '@/validation/patient';
+import { PatientForm } from '@/components/patients/patient-form';
+import { Spacing } from '@/constants/theme';
+import { createPatient } from '@/db/patient-repository';
+import { useFamily } from '@/hooks/use-families';
+import { useTheme } from '@/hooks/use-theme';
+import { useCurrentAccount, useDatabase } from '@/security/vault-context';
+import { EMPTY_PATIENT_FORM } from '@/validation/patient';
 
-/** Validação por campo ao sair dele (o envio valida tudo de novo). */
-const FIELD_VALIDATORS: Partial<Record<keyof PatientFormValues, (v: string) => string | undefined>> = {
-  name: validateName,
-  birthDate: validateBirthDate,
-  phone: validatePhone,
-  email: validateOptionalEmail,
-  cpf: validateCpf,
-};
-
-// Campos de pacientes não devem receber sugestões do preenchimento automático do Android
-// (que poderia sugerir os dados do próprio médico).
-const NO_AUTOFILL = { autoComplete: 'off', importantForAutofill: 'no', autoCorrect: false } as const;
-
+/** Cadastro de paciente. Com `?familyId=`, já vem com a família selecionada. */
 export default function NovoPacienteScreen() {
-  const db = useDatabase();
-  const [values, setValues] = useState<PatientFormValues>(EMPTY_PATIENT_FORM);
-  const [errors, setErrors] = useState<PatientFormErrors>({});
-  const [formError, setFormError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const { familyId } = useLocalSearchParams<{ familyId?: string }>();
+  return familyId ? <NewInFamily familyId={familyId} /> : <NewPatient />;
+}
 
-  const birthRef = useRef<TextInputInstance>(null);
-  const phoneRef = useRef<TextInputInstance>(null);
-  const emailRef = useRef<TextInputInstance>(null);
-  const cpfRef = useRef<TextInputInstance>(null);
-
-  function setField<K extends keyof PatientFormValues>(key: K, value: PatientFormValues[K]) {
-    setValues((v) => ({ ...v, [key]: value }));
-    // Remove o erro do campo assim que o usuário volta a editá-lo.
-    if (errors[key]) setErrors((e) => ({ ...e, [key]: undefined }));
+function NewInFamily({ familyId }: { familyId: string }) {
+  const theme = useTheme();
+  const { family } = useFamily(familyId);
+  if (family === undefined) {
+    return <ActivityIndicator style={{ marginTop: Spacing.six }} color={theme.primary} />;
   }
-
-  function validateField(key: keyof PatientFormValues) {
-    const validator = FIELD_VALIDATORS[key];
-    const value = values[key];
-    if (validator && typeof value === 'string') {
-      setErrors((e) => ({ ...e, [key]: validator(value) }));
-    }
-  }
-
-  async function handleSave() {
-    if (saving) return;
-    setFormError(null);
-    const result = validatePatientForm(values);
-    if (!result.ok) {
-      setErrors(result.errors);
-      setFormError('Revise os campos destacados.');
-      return;
-    }
-    setSaving(true);
-    try {
-      await createPatient(db, result.data);
-      router.back(); // a lista recarrega ao voltar ao foco
-    } catch (e) {
-      if (e instanceof PatientRepositoryError && e.code === 'DUPLICATE_CPF') {
-        setErrors((prev) => ({ ...prev, cpf: e.message }));
-      } else {
-        // Sem log do erro: a mensagem do SQLite pode conter dados do paciente.
-        setFormError('Não foi possível salvar o paciente. Tente novamente.');
-      }
-      setSaving(false);
-    }
-  }
-
   return (
-    <FormScreen withHeader>
-      <FormSection title="Identificação">
-        <TextField
-          label="Nome completo *"
-          value={values.name}
-          onChangeText={(v) => setField('name', v)}
-          onBlur={() => validateField('name')}
-          error={errors.name}
-          autoCapitalize="words"
-          textContentType="none"
-          returnKeyType="next"
-          onSubmitEditing={() => birthRef.current?.focus()}
-          submitBehavior="submit"
-          {...NO_AUTOFILL}
-        />
-        <TextField
-          ref={birthRef}
-          label="Data de nascimento"
-          placeholder="DD/MM/AAAA"
-          value={values.birthDate}
-          onChangeText={(v) => setField('birthDate', maskDate(v))}
-          onBlur={() => validateField('birthDate')}
-          error={errors.birthDate}
-          keyboardType="number-pad"
-          maxLength={10}
-          returnKeyType="next"
-          onSubmitEditing={() => phoneRef.current?.focus()}
-          submitBehavior="submit"
-          {...NO_AUTOFILL}
-        />
-        <SexSelector value={values.sex} onChange={(v) => setField('sex', v)} />
-      </FormSection>
+    <NewPatient
+      initialFamily={family ? { id: family.id, code: family.code, community: family.community } : null}
+    />
+  );
+}
 
-      <FormSection title="Contato">
-        <TextField
-          ref={phoneRef}
-          label="Telefone"
-          placeholder="(00) 00000-0000"
-          value={values.phone}
-          onChangeText={(v) => setField('phone', maskPhone(v))}
-          onBlur={() => validateField('phone')}
-          error={errors.phone}
-          keyboardType="phone-pad"
-          maxLength={15}
-          returnKeyType="next"
-          onSubmitEditing={() => emailRef.current?.focus()}
-          submitBehavior="submit"
-          {...NO_AUTOFILL}
-        />
-        <TextField
-          ref={emailRef}
-          label="E-mail"
-          placeholder="nome@exemplo.com"
-          value={values.email}
-          onChangeText={(v) => setField('email', v)}
-          onBlur={() => validateField('email')}
-          error={errors.email}
-          keyboardType="email-address"
-          autoCapitalize="none"
-          returnKeyType="next"
-          onSubmitEditing={() => cpfRef.current?.focus()}
-          submitBehavior="submit"
-          {...NO_AUTOFILL}
-        />
-      </FormSection>
-
-      <FormSection title="Documento">
-        <TextField
-          ref={cpfRef}
-          label="CPF"
-          placeholder="000.000.000-00"
-          value={values.cpf}
-          onChangeText={(v) => setField('cpf', maskCpf(v))}
-          onBlur={() => validateField('cpf')}
-          error={errors.cpf}
-          keyboardType="number-pad"
-          maxLength={14}
-          returnKeyType="done"
-          onSubmitEditing={handleSave}
-          {...NO_AUTOFILL}
-        />
-      </FormSection>
-
-      <ThemedText type="small" themeColor="textSecondary">
-        * Campo obrigatório. Os demais podem ser preenchidos depois.
-      </ThemedText>
-      {formError ? <ErrorText>{formError}</ErrorText> : null}
-      <Button title="Salvar paciente" onPress={handleSave} loading={saving} />
-    </FormScreen>
+function NewPatient({
+  initialFamily = null,
+}: {
+  initialFamily?: { id: string; code: string; community: string | null } | null;
+}) {
+  const db = useDatabase();
+  const account = useCurrentAccount();
+  return (
+    <PatientForm
+      initialValues={EMPTY_PATIENT_FORM}
+      initialFamily={initialFamily}
+      submitLabel="Salvar paciente"
+      onSubmit={async (data) => {
+        await createPatient(db, data, account.id);
+        router.back(); // a lista recarrega ao voltar ao foco
+      }}
+    />
   );
 }

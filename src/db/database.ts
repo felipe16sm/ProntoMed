@@ -1,6 +1,7 @@
 import * as SQLite from 'expo-sqlite';
 
 import { bytesToHex } from '@/security/encoding';
+import { LEGACY_PROFESSIONAL_ID } from '@/types/professional';
 
 export const DATABASE_NAME = 'prontomed.db';
 
@@ -55,6 +56,70 @@ const MIGRATIONS: string[] = [
    );
    CREATE INDEX idx_consultations_patient_date
      ON consultations (patient_id, date DESC, created_at DESC);`,
+  // v4 — vários profissionais (médico, enfermagem, fisioterapia, nutrição, fono, psicologia).
+  // O usuário e as senhas ficam no cofre (SecureStore); aqui ficam os dados de exibição.
+  // O cadastro antigo (tabela medico) vira o primeiro profissional, com id fixo, e passa a
+  // constar como autor das consultas e cadastros de pacientes já existentes.
+  `CREATE TABLE professionals (
+     id TEXT PRIMARY KEY NOT NULL,
+     name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+     profession TEXT NOT NULL CHECK (profession IN
+       ('medicina', 'enfermagem', 'fisioterapia', 'nutricao', 'fonoaudiologia', 'psicologia')),
+     email TEXT,
+     google_sub TEXT,
+     google_email TEXT,
+     google_linked_at TEXT,
+     created_by TEXT REFERENCES professionals (id),
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL
+   );
+   INSERT INTO professionals
+     (id, name, profession, email, google_sub, google_email, google_linked_at, created_at, updated_at)
+   SELECT '${LEGACY_PROFESSIONAL_ID}', nome, 'medicina', email, google_sub, google_email,
+          google_vinculado_em, criado_em, atualizado_em
+     FROM medico;
+   ALTER TABLE consultations ADD COLUMN professional_id TEXT REFERENCES professionals (id);
+   UPDATE consultations SET professional_id = '${LEGACY_PROFESSIONAL_ID}'
+    WHERE EXISTS (SELECT 1 FROM professionals WHERE id = '${LEGACY_PROFESSIONAL_ID}');
+   CREATE INDEX idx_consultations_professional ON consultations (professional_id);
+   ALTER TABLE patients ADD COLUMN created_by TEXT REFERENCES professionals (id);
+   UPDATE patients SET created_by = '${LEGACY_PROFESSIONAL_ID}'
+    WHERE EXISTS (SELECT 1 FROM professionals WHERE id = '${LEGACY_PROFESSIONAL_ID}');
+   DROP TABLE medico;`,
+  // v5 — ficha de atendimento da ONG
+  // Famílias: identificador livre e único (code_key = minúsculas/sem acentos) e comunidade.
+  // Pacientes: família, CNS, comorbidades e medicações de uso crônico (dados atuais).
+  // Consultas: SatO2, FR, SOAP (subjetivo/objetivo/plano; a avaliação já existia) e uma cópia
+  // das comorbidades/medicações como estavam na data da consulta.
+  `CREATE TABLE families (
+     id TEXT PRIMARY KEY NOT NULL,
+     code TEXT NOT NULL CHECK (length(trim(code)) > 0),
+     code_key TEXT NOT NULL UNIQUE,
+     community TEXT,
+     created_by TEXT REFERENCES professionals (id),
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL
+   );
+   CREATE INDEX idx_families_community ON families (community);
+   ALTER TABLE patients ADD COLUMN family_id TEXT REFERENCES families (id);
+   ALTER TABLE patients ADD COLUMN cns TEXT CHECK (cns IS NULL OR length(cns) = 15);
+   ALTER TABLE patients ADD COLUMN comorbidities TEXT;
+   ALTER TABLE patients ADD COLUMN chronic_medications TEXT;
+   CREATE INDEX idx_patients_family ON patients (family_id);
+   CREATE UNIQUE INDEX idx_patients_cns ON patients (cns) WHERE cns IS NOT NULL;
+   ALTER TABLE consultations ADD COLUMN spo2 INTEGER CHECK (spo2 IS NULL OR spo2 > 0);
+   ALTER TABLE consultations ADD COLUMN respiratory_rate INTEGER
+     CHECK (respiratory_rate IS NULL OR respiratory_rate > 0);
+   ALTER TABLE consultations ADD COLUMN subjective TEXT;
+   ALTER TABLE consultations ADD COLUMN objective TEXT;
+   ALTER TABLE consultations ADD COLUMN plan TEXT;
+   ALTER TABLE consultations ADD COLUMN comorbidities TEXT;
+   ALTER TABLE consultations ADD COLUMN chronic_medications TEXT;`,
+  // v6 — marcação de dados gerados para teste (botões de desenvolvimento, src/dev).
+  `ALTER TABLE professionals ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0 CHECK (is_test IN (0, 1));
+   ALTER TABLE families ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0 CHECK (is_test IN (0, 1));
+   ALTER TABLE patients ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0 CHECK (is_test IN (0, 1));
+   ALTER TABLE consultations ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0 CHECK (is_test IN (0, 1));`,
 ];
 
 /**

@@ -14,6 +14,8 @@ const ICONS = {
   calendar: { ios: 'calendar', android: 'calendar_month' },
   notes: { ios: 'note.text', android: 'event_note' },
   expand: { ios: 'chevron.down', android: 'expand_more' },
+  home: { ios: 'house', android: 'home' },
+  edit: { ios: 'pencil', android: 'edit' },
 } as const;
 
 export type IconName = keyof typeof ICONS;

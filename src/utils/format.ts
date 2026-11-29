@@ -127,3 +127,15 @@ export function bodyMassIndex(weightKg: number | null, heightCm: number | null):
   const meters = heightCm / 100;
   return weightKg / (meters * meters);
 }
+
+/** CNS: 000 0000 0000 0000 */
+export function maskCns(value: string): string {
+  const d = onlyDigits(value).slice(0, 15);
+  return [d.slice(0, 3), d.slice(3, 7), d.slice(7, 11), d.slice(11, 15)].filter(Boolean).join(' ');
+}
+
+/** Texto livre opcional: sem espaços nas pontas; vazio → null. */
+export function optionalText(value: string): string | null {
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
