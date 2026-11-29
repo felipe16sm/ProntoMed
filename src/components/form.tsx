@@ -1,10 +1,7 @@
 import { useState, type ReactNode, type Ref } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Switch,
   TextInput,
@@ -14,6 +11,7 @@ import {
   type TextInputProps,
   type ViewStyle,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from '@/components/icon';
@@ -23,31 +21,39 @@ import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { passwordChecks } from '@/security/validation';
 
+/** Espaço mínimo entre o campo em foco e o teclado. */
+export const KEYBOARD_OFFSET = 96;
+/** Para campos com sugestões logo abaixo (autocompletar), que também precisam ficar visíveis. */
+export const KEYBOARD_OFFSET_WITH_SUGGESTIONS = 240;
+
 /**
  * Tela de formulário rolável.
- * `withHeader`: para telas abaixo do cabeçalho do Stack (conteúdo no topo, sem margem superior extra).
+ * - `withHeader`: para telas abaixo do cabeçalho do Stack (conteúdo no topo, sem margem extra).
+ * - Rola sozinha até o campo em foco quando o teclado abre. No Android (edge-to-edge) a janela
+ *   não encolhe com o teclado, então o KeyboardAvoidingView não resolvia.
+ * - `keyboardOffset`: quanto do conteúdo abaixo do campo em foco deve ficar visível.
  */
 export function FormScreen({
   children,
   withHeader = false,
+  keyboardOffset = KEYBOARD_OFFSET,
 }: {
   children: ReactNode;
   withHeader?: boolean;
+  keyboardOffset?: number;
 }) {
   const theme = useTheme();
   return (
     <SafeAreaView
       edges={withHeader ? ['bottom', 'left', 'right'] : undefined}
       style={[styles.flex, { backgroundColor: theme.background }]}>
-      <KeyboardAvoidingView
+      <KeyboardAwareScrollView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView
-          contentContainerStyle={[styles.scroll, withHeader && styles.scrollTop]}
-          keyboardShouldPersistTaps="handled">
-          <View style={styles.content}>{children}</View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+        bottomOffset={keyboardOffset}
+        contentContainerStyle={[styles.scroll, withHeader && styles.scrollTop]}
+        keyboardShouldPersistTaps="handled">
+        <View style={styles.content}>{children}</View>
+      </KeyboardAwareScrollView>
     </SafeAreaView>
   );
 }
