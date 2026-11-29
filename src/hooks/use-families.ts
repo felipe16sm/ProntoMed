@@ -1,7 +1,7 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 
-import { getFamily, listCommunities, listFamilies, listFamilyMembers } from '@/db/family-repository';
+import { getFamily, listFamilies, listFamilyMembers } from '@/db/family-repository';
 import { useDatabase } from '@/security/vault-context';
 import type { Family, FamilySummary } from '@/types/family';
 import type { PatientListItem } from '@/types/patient';
@@ -9,7 +9,7 @@ import type { PatientListItem } from '@/types/patient';
 const SEARCH_DEBOUNCE_MS = 200;
 
 /** Recarrega quando a tela volta ao foco (ex.: depois de um cadastro). */
-function useFocusCount() {
+export function useFocusCount() {
   const [count, setCount] = useState(0);
   useFocusEffect(
     useCallback(() => {
@@ -79,20 +79,4 @@ export function useFamily(id: string) {
   }, [db, id, focusCount]);
 
   return { family, members };
-}
-
-/** Comunidades já cadastradas (para sugestões). */
-export function useCommunities(): string[] {
-  const db = useDatabase();
-  const [communities, setCommunities] = useState<string[]>([]);
-  useEffect(() => {
-    let active = true;
-    listCommunities(db).then((items) => {
-      if (active) setCommunities(items);
-    });
-    return () => {
-      active = false;
-    };
-  }, [db]);
-  return communities;
 }

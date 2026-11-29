@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { CommunityPicker } from '@/components/communities/community-picker';
 import { Button, ErrorText, TextField } from '@/components/form';
 import { Icon } from '@/components/icon';
 import { SuggestionList } from '@/components/suggestion-list';
@@ -10,10 +11,9 @@ import { FamilyRepositoryError, createFamily } from '@/db/family-repository';
 import { useFamilies } from '@/hooks/use-families';
 import { useTheme } from '@/hooks/use-theme';
 import { useCurrentAccount, useDatabase } from '@/security/vault-context';
+import type { CommunityRef } from '@/types/community';
 import type { FamilyRef } from '@/types/family';
 import { validateFamilyForm, type FamilyFormErrors } from '@/validation/family';
-
-import { CommunityField } from './community-field';
 
 
 const MAX_SUGGESTIONS = 5;
@@ -39,7 +39,7 @@ export function FamilyPicker({
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
   const [code, setCode] = useState('');
-  const [community, setCommunity] = useState('');
+  const [community, setCommunity] = useState<CommunityRef | null>(null);
   const [errors, setErrors] = useState<FamilyFormErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -47,7 +47,7 @@ export function FamilyPicker({
 
   function startCreating() {
     setCode(query.trim());
-    setCommunity('');
+    setCommunity(null);
     setErrors({});
     setFormError(null);
     setCreating(true);
@@ -55,7 +55,7 @@ export function FamilyPicker({
 
   async function handleCreate() {
     if (saving) return;
-    const result = validateFamilyForm({ code, community });
+    const result = validateFamilyForm({ code, communityId: community?.id ?? null });
     if (!result.ok) {
       setErrors(result.errors);
       return;
@@ -122,7 +122,14 @@ export function FamilyPicker({
           autoComplete="off"
           importantForAutofill="no"
         />
-        <CommunityField value={community} onChange={setCommunity} error={errors.community} />
+        <CommunityPicker
+          value={community}
+          onChange={(c) => {
+            setCommunity(c);
+            if (errors.community) setErrors((e) => ({ ...e, community: undefined }));
+          }}
+          error={errors.community}
+        />
         {formError ? <ErrorText>{formError}</ErrorText> : null}
         <Button title="Cadastrar família" onPress={handleCreate} loading={saving} />
         <Button title="Cancelar" variant="secondary" onPress={() => setCreating(false)} />

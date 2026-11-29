@@ -5,6 +5,7 @@
  * Os dados são inventados: nomes combinados aleatoriamente e sem CPF/CNS, para não haver
  * risco de coincidir com documentos de pessoas reais.
  */
+import { createCommunity, findCommunityByName } from '@/db/community-repository';
 import { createConsultation } from '@/db/consultation-repository';
 import type { Database } from '@/db/database';
 import { FamilyRepositoryError, createFamily } from '@/db/family-repository';
@@ -132,13 +133,26 @@ function randomConsultation(date: string, comorbidities: string | null): Consult
   };
 }
 
+/**
+ * Garante que as comunidades do mapa existam. As que faltarem são criadas marcadas como teste
+ * (o app de produção começa sem comunidades). Devolve os ids na ordem de COMMUNITIES.
+ */
+async function ensureTestCommunities(db: Database, professionalId: string): Promise<string[]> {
+  const ids: string[] = [];
+  for (const name of COMMUNITIES) {
+    const existing = await findCommunityByName(db, name);
+    ids.push(existing ? existing.id : (await createCommunity(db, { name }, professionalId, { isTest: true })).id);
+  }
+  return ids;
+}
+
 /** Cria uma família com identificador ainda não usado ("Família teste N"). */
-async function createUniqueFamily(db: Database, professionalId: string, community: string) {
+async function createUniqueFamily(db: Database, professionalId: string, communityId: string) {
   for (let attempt = 0; attempt < 50; attempt++) {
     try {
       return await createFamily(
         db,
-        { code: `Família teste ${between(1, 999)}`, community },
+        { code: `Família teste ${between(1, 999)}`, communityId },
         professionalId,
         { isTest: true },
       );
@@ -160,11 +174,11 @@ export async function seedDemoData(
   const result: SeedResult = { families: 0, patients: 0, consultations: 0 };
   const familyCount = options.families ?? 4;
   // Cada família pertence a uma comunidade; num mesmo lote, comunidades diferentes.
-  const communities = shuffled(COMMUNITIES);
+  const communities = shuffled(await ensureTestCommunities(db, professionalId));
 
   for (let f = 0; f < familyCount; f++) {
-    const community = communities[f % communities.length];
-    const family = await createUniqueFamily(db, professionalId, community);
+    const communityId = communities[f % communities.length];
+    const family = await createUniqueFamily(db, professionalId, communityId);
     result.families++;
     const surname = pick(SURNAMES);
 

@@ -26,6 +26,8 @@ export default function AppLayout() {
       <Stack.Screen name="conta" options={{ title: 'Conta e equipe' }} />
       <Stack.Screen name="familias/nova" options={{ title: 'Nova família' }} />
       <Stack.Screen name="familias/[id]" options={{ title: 'Família' }} />
+      <Stack.Screen name="comunidades/nova" options={{ title: 'Nova comunidade' }} />
+      <Stack.Screen name="comunidades/[id]" options={{ title: 'Comunidade' }} />
       <Stack.Screen name="profissionais/index" options={{ title: 'Profissionais da equipe' }} />
       <Stack.Screen name="profissionais/novo" options={{ title: 'Cadastrar profissional' }} />
     </Stack>

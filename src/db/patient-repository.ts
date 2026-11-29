@@ -109,10 +109,11 @@ export async function getPatientById(db: Database, id: string): Promise<Patient 
     `SELECT pa.id, pa.name, pa.birth_date, pa.sex, pa.phone, pa.email, pa.cpf, pa.cns,
             pa.family_id, pa.comorbidities, pa.chronic_medications, pa.created_at, pa.updated_at,
             pa.created_by, pa.is_test, pr.name AS author_name, pr.profession AS author_profession,
-            f.code AS family_code, f.community AS family_community
+            f.code AS family_code, co.name AS family_community
        FROM patients pa
        LEFT JOIN professionals pr ON pr.id = pa.created_by
        LEFT JOIN families f ON f.id = pa.family_id
+       LEFT JOIN communities co ON co.id = f.community_id
       WHERE pa.id = ?;`,
     id,
   );

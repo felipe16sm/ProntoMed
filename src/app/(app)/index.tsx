@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { CommunitiesTab } from '@/components/home/communities-tab';
 import { FamiliesTab } from '@/components/home/families-tab';
 import { PatientsTab } from '@/components/home/patients-tab';
 import { Icon } from '@/components/icon';
@@ -16,11 +17,12 @@ import { useCurrentAccount } from '@/security/vault-context';
 import { professionLabel } from '@/types/professional';
 import { firstName } from '@/utils/format';
 
-type Tab = 'patients' | 'families';
+type Tab = 'patients' | 'families' | 'communities';
 
 const TABS: { value: Tab; label: string }[] = [
   { value: 'patients', label: 'Pacientes' },
   { value: 'families', label: 'Famílias' },
+  { value: 'communities', label: 'Comunidades' },
 ];
 
 function greeting(date = new Date()) {
@@ -68,7 +70,7 @@ export default function InicioScreen() {
         <SegmentedControl options={TABS} value={tab} onChange={setTab} />
       </View>
 
-      {tab === 'patients' ? <PatientsTab /> : <FamiliesTab />}
+      {tab === 'patients' ? <PatientsTab /> : tab === 'families' ? <FamiliesTab /> : <CommunitiesTab />}
     </SafeAreaView>
   );
 }

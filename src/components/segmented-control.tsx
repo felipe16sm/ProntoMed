@@ -27,6 +27,8 @@ export function SegmentedControl<T extends string>({
             accessibilityState={{ selected }}
             style={[styles.segment, selected && { backgroundColor: theme.background }]}>
             <ThemedText
+              numberOfLines={1}
+              adjustsFontSizeToFit
               style={[styles.label, { color: selected ? theme.primary : theme.textSecondary }]}>
               {option.label}
             </ThemedText>
@@ -46,5 +48,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  label: { fontWeight: 600 },
+  label: { fontWeight: 600, fontSize: 14, paddingHorizontal: Spacing.one },
 });

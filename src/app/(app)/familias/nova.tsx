@@ -1,25 +1,41 @@
-import { router } from 'expo-router';
-import { useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
 
-import { CommunityField } from '@/components/families/community-field';
+import { CommunityPicker } from '@/components/communities/community-picker';
 import { Button, ErrorText, FormScreen, TextField } from '@/components/form';
 import { ThemedText } from '@/components/themed-text';
+import { getCommunity } from '@/db/community-repository';
 import { FamilyRepositoryError, createFamily } from '@/db/family-repository';
 import { useCurrentAccount, useDatabase } from '@/security/vault-context';
+import type { CommunityRef } from '@/types/community';
 import { validateFamilyForm, type FamilyFormErrors } from '@/validation/family';
 
+/** Cadastro de família. Com `?communityId=`, já vem com a comunidade escolhida. */
 export default function NovaFamiliaScreen() {
+  const { communityId } = useLocalSearchParams<{ communityId?: string }>();
   const db = useDatabase();
   const account = useCurrentAccount();
   const [code, setCode] = useState('');
-  const [community, setCommunity] = useState('');
+  const [community, setCommunity] = useState<CommunityRef | null>(null);
   const [errors, setErrors] = useState<FamilyFormErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  // Pré-seleciona a comunidade quando o cadastro vem da tela da comunidade.
+  useEffect(() => {
+    if (!communityId) return;
+    let active = true;
+    getCommunity(db, communityId).then((c) => {
+      if (active && c) setCommunity({ id: c.id, name: c.name });
+    });
+    return () => {
+      active = false;
+    };
+  }, [db, communityId]);
+
   async function handleSave() {
     if (saving) return;
-    const result = validateFamilyForm({ code, community });
+    const result = validateFamilyForm({ code, communityId: community?.id ?? null });
     if (!result.ok) {
       setErrors(result.errors);
       return;
@@ -57,7 +73,14 @@ export default function NovaFamiliaScreen() {
       <ThemedText type="small" themeColor="textSecondary">
         Use o mesmo identificador da ficha em papel. Ele não pode se repetir.
       </ThemedText>
-      <CommunityField value={community} onChange={setCommunity} error={errors.community} />
+      <CommunityPicker
+        value={community}
+        onChange={(c) => {
+          setCommunity(c);
+          if (errors.community) setErrors((e) => ({ ...e, community: undefined }));
+        }}
+        error={errors.community}
+      />
       {formError ? <ErrorText>{formError}</ErrorText> : null}
       <Button title="Cadastrar família" onPress={handleSave} loading={saving} />
     </FormScreen>

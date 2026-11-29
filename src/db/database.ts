@@ -1,13 +1,18 @@
+import { randomUUID } from 'expo-crypto';
 import * as SQLite from 'expo-sqlite';
 
 import { bytesToHex } from '@/security/encoding';
 import { LEGACY_PROFESSIONAL_ID } from '@/types/professional';
+import { normalizeForSearch, normalizeName } from '@/utils/format';
 
 export const DATABASE_NAME = 'prontomed.db';
 
 export type Database = SQLite.SQLiteDatabase;
 
-const MIGRATIONS: string[] = [
+/** Migração em SQL puro ou em código (quando precisa de lógica, como normalizar acentos). */
+type Migration = string | ((db: Database) => Promise<void>);
+
+const MIGRATIONS: Migration[] = [
   // v1
   `CREATE TABLE medico (
      id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -120,7 +125,56 @@ const MIGRATIONS: string[] = [
    ALTER TABLE families ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0 CHECK (is_test IN (0, 1));
    ALTER TABLE patients ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0 CHECK (is_test IN (0, 1));
    ALTER TABLE consultations ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0 CHECK (is_test IN (0, 1));`,
+  // v7 — comunidades como cadastro próprio (região de atendimento; futuramente com equipe).
+  migrateToCommunities,
 ];
+
+/**
+ * v7: cria `communities` e liga cada família a uma comunidade (`families.community_id`).
+ * As comunidades já digitadas nas famílias viram registros (nomes iguais sem diferenciar
+ * maiúsculas/acentos são unificados). A coluna antiga `families.community` deixa de ser usada.
+ */
+async function migrateToCommunities(db: Database) {
+  await db.execAsync(`
+    CREATE TABLE communities (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+      name_key TEXT NOT NULL UNIQUE,
+      created_by TEXT REFERENCES professionals (id),
+      is_test INTEGER NOT NULL DEFAULT 0 CHECK (is_test IN (0, 1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    ALTER TABLE families ADD COLUMN community_id TEXT REFERENCES communities (id);
+    CREATE INDEX idx_families_community_id ON families (community_id);
+  `);
+
+  const rows = await db.getAllAsync<{ id: string; community: string; is_test: number; created_by: string | null }>(
+    `SELECT id, community, is_test, created_by FROM families
+      WHERE community IS NOT NULL AND trim(community) <> '';`,
+  );
+  const byKey = new Map<string, { id: string; name: string; isTest: boolean; createdBy: string | null; families: string[] }>();
+  for (const row of rows) {
+    const name = normalizeName(row.community);
+    const key = normalizeForSearch(name);
+    const entry = byKey.get(key) ?? { id: randomUUID(), name, isTest: true, createdBy: row.created_by, families: [] };
+    // Só é "de teste" se todas as famílias que a usam forem de teste.
+    entry.isTest = entry.isTest && row.is_test === 1;
+    entry.families.push(row.id);
+    byKey.set(key, entry);
+  }
+  const now = new Date().toISOString();
+  for (const [key, c] of byKey) {
+    await db.runAsync(
+      `INSERT INTO communities (id, name, name_key, created_by, is_test, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?);`,
+      c.id, c.name, key, c.createdBy, c.isTest ? 1 : 0, now, now,
+    );
+    for (const familyId of c.families) {
+      await db.runAsync('UPDATE families SET community_id = ? WHERE id = ?;', c.id, familyId);
+    }
+  }
+}
 
 /**
  * Abre o banco criptografado com SQLCipher usando a chave bruta (DEK de 256 bits).
@@ -143,7 +197,7 @@ export async function openEncryptedDatabase(dek: Uint8Array): Promise<Database> 
     // Lê o cabeçalho do banco: lança "file is not a database" se a chave estiver errada.
     await db.getFirstAsync('SELECT count(*) AS n FROM sqlite_master;');
     await db.execAsync('PRAGMA foreign_keys = ON;');
-    await migrate(db);
+    await runMigrations(db);
     return db;
   } catch (error) {
     await db.closeAsync().catch(() => {});
@@ -151,14 +205,17 @@ export async function openEncryptedDatabase(dek: Uint8Array): Promise<Database> 
   }
 }
 
-async function migrate(db: Database) {
+/** Aplica as migrações pendentes (até `targetVersion`, por padrão todas). Exportado para testes. */
+export async function runMigrations(db: Database, targetVersion = MIGRATIONS.length) {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version;');
   const current = row?.user_version ?? 0;
-  for (let version = current; version < MIGRATIONS.length; version++) {
+  for (let version = current; version < targetVersion; version++) {
     // ATENÇÃO: nunca use withExclusiveTransactionAsync neste projeto. Ele abre uma conexão
     // nova, que não recebe o PRAGMA key do SQLCipher e enxerga/grava o arquivo sem a chave.
+    const migration = MIGRATIONS[version];
     await db.withTransactionAsync(async () => {
-      await db.execAsync(MIGRATIONS[version]);
+      if (typeof migration === 'string') await db.execAsync(migration);
+      else await migration(db);
       await db.execAsync(`PRAGMA user_version = ${version + 1};`);
     });
   }

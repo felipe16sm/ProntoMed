@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button, ErrorText } from '@/components/form';
@@ -57,9 +57,23 @@ export default function FamiliaScreen() {
             </View>
             <ThemedText style={styles.code}>{family.code}</ThemedText>
             <TestBadge show={family.isTest} style={styles.centerSelf} />
-            <ThemedText themeColor="textSecondary">
-              {family.community ?? 'Comunidade não informada'}
-            </ThemedText>
+            {family.communityId && family.community ? (
+              <Pressable
+                onPress={() =>
+                  router.push({ pathname: '/comunidades/[id]', params: { id: family.communityId! } })
+                }
+                hitSlop={8}
+                accessibilityRole="link"
+                accessibilityLabel={`Comunidade ${family.community}`}
+                style={styles.communityLink}>
+                <Icon name="community" size={16} color={theme.primary} />
+                <ThemedText type="smallBold" themeColor="primary">
+                  {family.community}
+                </ThemedText>
+              </Pressable>
+            ) : (
+              <ThemedText themeColor="textSecondary">Comunidade não informada</ThemedText>
+            )}
             <ThemedText type="small" themeColor="textSecondary">
               Cadastrada em {formatTimestampDate(family.createdAt)}
             </ThemedText>
@@ -116,6 +130,7 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.two,
   },
   centerSelf: { alignSelf: 'center' },
+  communityLink: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
   code: { fontSize: 22, lineHeight: 30, fontWeight: 700, textAlign: 'center' },
   sectionTitle: { alignSelf: 'flex-start', fontSize: 18, fontWeight: 700, marginTop: Spacing.four },
   separator: { height: Spacing.two },

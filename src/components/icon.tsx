@@ -15,6 +15,7 @@ const ICONS = {
   notes: { ios: 'note.text', android: 'event_note' },
   expand: { ios: 'chevron.down', android: 'expand_more' },
   home: { ios: 'house', android: 'home' },
+  community: { ios: 'map', android: 'location_on' },
   edit: { ios: 'pencil', android: 'edit' },
 } as const;
 
