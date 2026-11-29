@@ -4,6 +4,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { useColorScheme } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
+import { TestBuildBanner } from '@/components/test-build-banner';
 import { VaultProvider, useVault } from '@/security/vault-context';
 
 SplashScreen.preventAutoHideAsync();
@@ -19,6 +20,8 @@ export default function RootLayout() {
       <VaultProvider>
         <AnimatedSplashOverlay />
         <RootNavigator />
+        {/* Etiqueta "VERSÃO DE TESTE"/"DESENVOLVIMENTO" — some no build de produção. */}
+        <TestBuildBanner />
       </VaultProvider>
     </ThemeProvider>
   );

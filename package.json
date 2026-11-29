@@ -48,6 +48,7 @@
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo run:android",
     "android:rebuild": "expo prebuild --platform android --clean && expo run:android",
+    "android:apk:test": "bash ./scripts/build-test-apk.sh",
     "ios": "expo run:ios",
     "web": "expo start --web",
     "lint": "expo lint"
