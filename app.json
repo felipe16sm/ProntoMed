@@ -22,7 +22,7 @@
       "allowBackup": false
     },
     "web": {
-      "output": "server",
+      "output": "single",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
@@ -42,13 +42,7 @@
         }
       ],
       "expo-secure-store",
-      "react-native-quick-crypto",
-      [
-        "expo-local-authentication",
-        {
-          "faceIDPermission": "Permitir que o $(PRODUCT_NAME) use o Face ID para desbloquear o aplicativo."
-        }
-      ]
+      "react-native-quick-crypto"
     ],
     "experiments": {
       "typedRoutes": true,

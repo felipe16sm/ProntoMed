@@ -8,23 +8,32 @@ import {
   TextField,
   errorMessage,
 } from '@/components/form';
+import { AccountPicker } from '@/components/professionals/account-picker';
 import { ThemedText } from '@/components/themed-text';
 import { formatWait, useLockout } from '@/hooks/use-lockout';
 import { formatRecoveryCode, isRecoveryCodeWellFormed } from '@/security/recovery-code';
 import { validatePassword } from '@/security/validation';
 import { useVault } from '@/security/vault-context';
+import type { AccountSummary } from '@/types/professional';
 
 export default function RecuperarSenhaScreen() {
-  const { resetPasswordWithRecoveryCode, email } = useVault();
+  const { resetPasswordWithRecoveryCode, accounts } = useVault();
+  const [selected, setSelected] = useState<AccountSummary | null>(
+    accounts.length === 1 ? accounts[0] : null,
+  );
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const { locked, secondsLeft, handleError } = useLockout();
+  const { locked, secondsLeft, handleError } = useLockout(selected?.id ?? null);
 
   async function handleSubmit() {
     setError(null);
+    if (!selected) {
+      setError('Selecione seu usuário.');
+      return;
+    }
     if (!isRecoveryCodeWellFormed(code)) {
       setError('O código de recuperação deve ter 24 caracteres (6 grupos de 4).');
       return;
@@ -35,7 +44,7 @@ export default function RecuperarSenhaScreen() {
 
     setSubmitting(true);
     try {
-      await resetPasswordWithRecoveryCode(code, password);
+      await resetPasswordWithRecoveryCode(selected.id, code, password);
     } catch (e) {
       handleError(e);
       setError(errorMessage(e));
@@ -46,9 +55,12 @@ export default function RecuperarSenhaScreen() {
   return (
     <FormScreen>
       <ThemedText themeColor="textSecondary">
-        Informe o código de recuperação que você imprimiu no cadastro e defina uma nova senha. Depois
-        disso, um novo código será gerado e o atual deixará de funcionar.
+        Escolha seu usuário, informe o código de recuperação que você recebeu no seu cadastro e
+        defina uma nova senha. Depois disso, um novo código será gerado e o atual deixará de
+        funcionar.
       </ThemedText>
+
+      <AccountPicker accounts={accounts} selected={selected} onSelect={setSelected} />
 
       <TextField
         label="Código de recuperação"
@@ -69,7 +81,10 @@ export default function RecuperarSenhaScreen() {
         autoComplete="new-password"
         textContentType="newPassword"
       />
-      <PasswordRequirements password={password} userInputs={email ? [email] : []} />
+      <PasswordRequirements
+        password={password}
+        userInputs={selected ? [selected.name, selected.username] : []}
+      />
       <TextField
         label="Confirmar nova senha"
         value={confirm}

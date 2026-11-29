@@ -1,30 +1,48 @@
 /**
- * Cofre de chaves do ProntoMed.
+ * Cofre de chaves do ProntoMed (vários profissionais, um único banco).
  *
  * Hierarquia:
- *   DEK (256 bits aleatórios) → chave do banco SQLCipher
- *     ├─ embrulhada com KEK_senha = Argon2id(senha, salt, secret = pepper)  [meta.password]
- *     ├─ embrulhada com KEK_rec   = Argon2id(código de recuperação, salt)   [meta.recovery]
- *     └─ cópia no SecureStore com requireAuthentication (biometria)         [BIOMETRIC_DEK]
+ *   DEK (256 bits aleatórios) → chave do banco SQLCipher, compartilhada pela equipe
+ *     └─ para cada conta (profissional):
+ *          ├─ embrulhada com KEK_senha = Argon2id(senha, salt, secret = pepper)  [account.password]
+ *          └─ embrulhada com KEK_rec   = Argon2id(código de recuperação, salt)   [account.recovery]
  *
- * - Cadastros anteriores usavam PBKDF2-SHA256 (600 mil iterações). Eles continuam sendo lidos
- *   e a senha é migrada para Argon2id automaticamente no próximo login bem-sucedido.
+ * - Cada cópia da DEK usa AES-256-GCM com AAD contendo o id da conta: um blob não pode
+ *   ser trocado entre contas.
  * - O pepper fica no SecureStore (Android Keystore) e nunca sai do aparelho.
- * - A KEK do código de recuperação não usa o pepper (o código tem 120 bits de entropia),
- *   para permitir restaurar um backup exportado em outro aparelho no futuro.
  * - A senha nunca é armazenada: a verificação é o próprio sucesso do AES-GCM.
+ * - Usuário, nome e área de cada conta ficam no cofre (fora do banco) para permitir o
+ *   autocompletar na tela de login.
+ * - Cadastrar uma conta exige a senha de um profissional já cadastrado (para obter a DEK).
+ *
+ * Migração: o formato anterior (usuário único, `version` 1 ou 2) é lido e convertido para
+ * o formato de contas no primeiro login ou recuperação de senha bem-sucedidos.
  */
-import * as LocalAuthentication from 'expo-local-authentication';
+import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 
+import { TEST_TOOLS_ENABLED } from '@/constants/build-flags';
 import { deleteDatabaseIfExists, openEncryptedDatabase, type Database } from '@/db/database';
-import { createMedico } from '@/db/medico-repository';
+import {
+  deleteProfessional,
+  getProfessional,
+  insertProfessional,
+} from '@/db/professional-repository';
+import { LEGACY_PROFESSIONAL_ID, type AccountSummary, type Profession } from '@/types/professional';
+import { normalizeUsername } from '@/validation/professional';
 
 import { KEY_LENGTH, openSealed, randomBytes, sealBytes } from './crypto';
 import { bytesToHex, hexToBytes, wipe } from './encoding';
 import { deriveKey, isCurrentKdf, newKdfParams, type KdfParams } from './kdf';
 import { generateRecoveryCode, normalizeRecoveryCode } from './recovery-code';
-import { normalizeEmail, normalizeSecret } from './validation';
+import { normalizeSecret } from './validation';
+
+/**
+ * Contas de teste (criadas pelos botões de desenvolvimento, com senha trivial) só funcionam quando
+ * as ferramentas de teste estão ligadas (desenvolvimento ou APK de teste). Num build de produção
+ * ficam ocultas e bloqueadas, caso esses dados tenham sobrado no aparelho por engano.
+ */
+const TEST_ACCOUNTS_ALLOWED = TEST_TOOLS_ENABLED;
 
 const MAX_FREE_ATTEMPTS = 5;
 const BASE_LOCKOUT_MS = 30_000;
@@ -33,28 +51,38 @@ const MAX_LOCKOUT_MS = 15 * 60_000;
 const KEYS = {
   meta: 'prontomed.vault.v1.meta',
   pepper: 'prontomed.vault.v1.pepper',
-  biometricDek: 'prontomed.vault.v1.biometric-dek',
-  biometricEnabled: 'prontomed.vault.v1.biometric-enabled',
-  throttle: 'prontomed.vault.v1.throttle',
+  throttle: (accountId: string) => `prontomed.vault.v1.throttle.${accountId}`,
+  // Chaves de versões anteriores, removidas na inicialização.
+  legacyThrottle: 'prontomed.vault.v1.throttle',
+  legacyBiometricDek: 'prontomed.vault.v1.biometric-dek',
+  legacyBiometricEnabled: 'prontomed.vault.v1.biometric-enabled',
 } as const;
 
-type WrappedKey = { kdf: KdfParams; wrapped: string };
-/** Formato gravado antes do Argon2id: PBKDF2-SHA256 implícito. */
+/** `aad: 2` = AAD por conta. Sem o campo = formato de usuário único (AAD v1). */
+type WrappedKey = { kdf: KdfParams; wrapped: string; aad?: 2 };
+/** Formato gravado antes do Argon2id: PBKDF2-SHA256 implícito, AAD v1. */
 type LegacyWrappedKey = { iterations: number; salt: string; wrapped: string };
+type StoredWrap = WrappedKey | LegacyWrappedKey;
 
-type VaultMeta = {
-  version: 1 | 2;
-  email: string;
-  password: WrappedKey | LegacyWrappedKey;
-  recovery: WrappedKey | LegacyWrappedKey;
+type Account = AccountSummary & {
+  password: StoredWrap;
+  recovery: StoredWrap;
   createdAt: string;
 };
 
-function kdfOf(key: WrappedKey | LegacyWrappedKey): KdfParams {
-  return 'kdf' in key
-    ? key.kdf
-    : { alg: 'pbkdf2-sha256', salt: key.salt, iterations: key.iterations };
-}
+type VaultMeta = { version: 3; accounts: Account[]; createdAt: string };
+
+/** Formato de usuário único (versões 1 e 2). */
+type LegacyMeta = {
+  version: 1 | 2;
+  email: string;
+  password: StoredWrap;
+  recovery: StoredWrap;
+  createdAt: string;
+};
+
+/** Estado carregado do cofre; o formato antigo é convertido em memória para uma conta. */
+type VaultState = { meta: VaultMeta; legacyEmail: string | null };
 
 type Throttle = { failures: number; lockedUntil: number };
 
@@ -63,9 +91,7 @@ export type VaultErrorCode =
   | 'INVALID_RECOVERY_CODE'
   | 'LOCKED_OUT'
   | 'NOT_REGISTERED'
-  | 'BIOMETRIC_UNAVAILABLE'
-  | 'BIOMETRIC_INVALIDATED'
-  | 'BIOMETRIC_FAILED';
+  | 'USERNAME_TAKEN';
 
 export class VaultError extends Error {
   constructor(
@@ -78,29 +104,104 @@ export class VaultError extends Error {
   }
 }
 
-export type UnlockResult = { db: Database; email: string };
-/** Resultado de fluxos que geram um novo código de recuperação. A DEK fica disponível para ativar a biometria. */
-export type SetupResult = UnlockResult & { recoveryCode: string; dek: Uint8Array };
+export type UnlockResult = { db: Database; account: AccountSummary };
+/** Resultado de fluxos que geram um novo código de recuperação (deve ser exibido ao usuário). */
+export type SetupResult = UnlockResult & { recoveryCode: string };
 
-const passwordAad = (email: string) => `prontomed:dek:password:v1:${email}`;
-const RECOVERY_AAD = 'prontomed:dek:recovery:v1';
+// ───────────────────────── AAD ─────────────────────────
+
+function passwordAad(account: Account, wrap: StoredWrap, legacyEmail: string | null) {
+  return 'aad' in wrap && wrap.aad === 2
+    ? `prontomed:dek:password:v2:${account.id}`
+    : `prontomed:dek:password:v1:${legacyEmail ?? ''}`;
+}
+
+function recoveryAad(account: Account, wrap: StoredWrap) {
+  return 'aad' in wrap && wrap.aad === 2
+    ? `prontomed:dek:recovery:v2:${account.id}`
+    : 'prontomed:dek:recovery:v1';
+}
+
+function kdfOf(key: StoredWrap): KdfParams {
+  return 'kdf' in key
+    ? key.kdf
+    : { alg: 'pbkdf2-sha256', salt: key.salt, iterations: key.iterations };
+}
 
 // ───────────────────────── armazenamento ─────────────────────────
 
-async function readMeta(): Promise<VaultMeta | null> {
-  const raw = await SecureStore.getItemAsync(KEYS.meta);
-  return raw ? (JSON.parse(raw) as VaultMeta) : null;
+/** Usuário derivado do e-mail da conta antiga: "felipe.s+x@…" → "felipe.s.x". */
+function legacyUsername(email: string): string {
+  const local = normalizeUsername(email.split('@')[0] ?? '')
+    .replace(/[^a-z0-9._-]/g, '.')
+    .replace(/^[^a-z]+/, '');
+  return (local.length >= 3 ? local : `usuario.${local}`).slice(0, 30);
 }
 
-async function requireMeta(): Promise<VaultMeta> {
-  const meta = await readMeta();
-  if (!meta) throw new VaultError('NOT_REGISTERED', 'Nenhum usuário cadastrado neste aparelho.');
-  return meta;
+async function loadState(): Promise<VaultState | null> {
+  const raw = await SecureStore.getItemAsync(KEYS.meta);
+  if (!raw) return null;
+  const parsed = JSON.parse(raw) as VaultMeta | LegacyMeta;
+  if (parsed.version === 3) return { meta: parsed, legacyEmail: null };
+
+  const username = legacyUsername(parsed.email);
+  return {
+    legacyEmail: parsed.email,
+    meta: {
+      version: 3,
+      createdAt: parsed.createdAt,
+      accounts: [
+        {
+          id: LEGACY_PROFESSIONAL_ID,
+          username,
+          name: username, // o nome está no banco; é preenchido na migração
+          profession: 'medicina',
+          password: parsed.password,
+          recovery: parsed.recovery,
+          createdAt: parsed.createdAt,
+        },
+      ],
+    },
+  };
+}
+
+async function requireState(): Promise<VaultState> {
+  const state = await loadState();
+  if (!state) throw new VaultError('NOT_REGISTERED', 'Nenhum profissional cadastrado neste aparelho.');
+  return state;
 }
 
 /** Gravar o meta em uma única chave torna cada atualização atômica. */
 async function writeMeta(meta: VaultMeta) {
   await SecureStore.setItemAsync(KEYS.meta, JSON.stringify(meta));
+}
+
+function summary({ id, username, name, profession, isTest }: Account): AccountSummary {
+  return { id, username, name, profession, isTest: isTest ?? false };
+}
+
+function findAccount(state: VaultState, accountId: string): Account | null {
+  return state.meta.accounts.find((a) => a.id === accountId) ?? null;
+}
+
+/**
+ * Substitui a conta no meta e grava. Se o cofre ainda estava no formato antigo,
+ * completa a migração usando o nome e a área gravados no banco.
+ */
+async function saveAccount(state: VaultState, db: Database, account: Account): Promise<Account> {
+  let updated = account;
+  if (state.legacyEmail !== null) {
+    const professional = await getProfessional(db, account.id);
+    if (professional) {
+      updated = { ...account, name: professional.name, profession: professional.profession };
+    }
+  }
+  const meta: VaultMeta = {
+    ...state.meta,
+    accounts: state.meta.accounts.map((a) => (a.id === updated.id ? updated : a)),
+  };
+  await writeMeta(meta);
+  return updated;
 }
 
 async function readPepper(): Promise<Uint8Array> {
@@ -122,323 +223,339 @@ export async function isRegistered(): Promise<boolean> {
   return (await SecureStore.getItemAsync(KEYS.meta)) !== null;
 }
 
-export async function getRegisteredEmail(): Promise<string | null> {
-  return (await readMeta())?.email ?? null;
+/** Contas para o autocompletar do login, em ordem alfabética. */
+export async function listAccounts(): Promise<AccountSummary[]> {
+  const state = await loadState();
+  if (!state) return [];
+  return state.meta.accounts
+    .filter((a) => TEST_ACCOUNTS_ALLOWED || !a.isTest)
+    .map(summary)
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 }
 
-// ───────────────────────── limitação de tentativas ─────────────────────────
+/** Remove chaves de versões anteriores (biometria e limite de tentativas global). */
+export async function cleanupLegacyKeys() {
+  await Promise.all([
+    SecureStore.deleteItemAsync(KEYS.legacyBiometricEnabled),
+    SecureStore.deleteItemAsync(KEYS.legacyBiometricDek, { requireAuthentication: true }),
+    SecureStore.deleteItemAsync(KEYS.legacyThrottle),
+  ]).catch(() => {});
+}
 
-async function readThrottle(): Promise<Throttle> {
-  const raw = await SecureStore.getItemAsync(KEYS.throttle);
+// ───────────────────────── limitação de tentativas (por conta) ─────────────────────────
+
+async function readThrottle(accountId: string): Promise<Throttle> {
+  const raw = await SecureStore.getItemAsync(KEYS.throttle(accountId));
   return raw ? (JSON.parse(raw) as Throttle) : { failures: 0, lockedUntil: 0 };
 }
 
-export async function getLockoutUntil(): Promise<number | null> {
-  const { lockedUntil } = await readThrottle();
+export async function getLockoutUntil(accountId: string): Promise<number | null> {
+  const { lockedUntil } = await readThrottle(accountId);
   return lockedUntil > Date.now() ? lockedUntil : null;
 }
 
-async function assertNotLockedOut() {
-  const until = await getLockoutUntil();
-  if (until) {
-    throw new VaultError('LOCKED_OUT', 'Muitas tentativas incorretas. Aguarde para tentar novamente.', until);
-  }
+function lockedOut(until: number) {
+  return new VaultError('LOCKED_OUT', 'Muitas tentativas incorretas. Aguarde para tentar novamente.', until);
 }
 
-async function registerFailure(): Promise<number | null> {
-  const t = await readThrottle();
+async function registerFailure(accountId: string): Promise<number | null> {
+  const t = await readThrottle(accountId);
   t.failures += 1;
   if (t.failures >= MAX_FREE_ATTEMPTS) {
     const exp = t.failures - MAX_FREE_ATTEMPTS;
     t.lockedUntil = Date.now() + Math.min(BASE_LOCKOUT_MS * 2 ** exp, MAX_LOCKOUT_MS);
   }
-  await SecureStore.setItemAsync(KEYS.throttle, JSON.stringify(t));
+  await SecureStore.setItemAsync(KEYS.throttle(accountId), JSON.stringify(t));
   return t.lockedUntil > Date.now() ? t.lockedUntil : null;
 }
 
-async function resetThrottle() {
-  await SecureStore.deleteItemAsync(KEYS.throttle);
-}
-
-// ───────────────────────── embrulho da DEK ─────────────────────────
-
-async function wrapWithPassword(dek: Uint8Array, email: string, password: string): Promise<WrappedKey> {
-  const kdf = newKdfParams();
-  const kek = await deriveKey(normalizeSecret(password), kdf, await readPepper());
-  try {
-    return { kdf, wrapped: await sealBytes(dek, kek, passwordAad(email)) };
-  } finally {
-    wipe(kek);
-  }
-}
-
-async function unwrapWithPassword(meta: VaultMeta, email: string, password: string) {
-  const kek = await deriveKey(normalizeSecret(password), kdfOf(meta.password), await readPepper());
-  try {
-    // O e-mail faz parte do AAD: e-mail errado falha exatamente como senha errada.
-    return await openSealed(meta.password.wrapped, kek, passwordAad(email));
-  } catch {
-    return null;
-  } finally {
-    wipe(kek);
-  }
-}
-
-async function wrapWithRecoveryCode(dek: Uint8Array, code: string): Promise<WrappedKey> {
-  const kdf = newKdfParams();
-  const kek = await deriveKey(normalizeRecoveryCode(code), kdf);
-  try {
-    return { kdf, wrapped: await sealBytes(dek, kek, RECOVERY_AAD) };
-  } finally {
-    wipe(kek);
-  }
-}
-
-async function unwrapWithRecoveryCode(meta: VaultMeta, code: string) {
-  const kek = await deriveKey(normalizeRecoveryCode(code), kdfOf(meta.recovery));
-  try {
-    return await openSealed(meta.recovery.wrapped, kek, RECOVERY_AAD);
-  } catch {
-    return null;
-  } finally {
-    wipe(kek);
-  }
-}
-
-async function unwrapOrFail(unwrap: () => Promise<Uint8Array | null>, error: VaultError) {
-  await assertNotLockedOut();
+async function unwrapOrFail(
+  accountId: string,
+  unwrap: () => Promise<Uint8Array | null>,
+  error: VaultError,
+): Promise<Uint8Array> {
+  const until = await getLockoutUntil(accountId);
+  if (until) throw lockedOut(until);
   const dek = await unwrap();
   if (!dek || dek.length !== KEY_LENGTH) {
-    const until = await registerFailure();
-    if (until) {
-      throw new VaultError('LOCKED_OUT', 'Muitas tentativas incorretas. Aguarde para tentar novamente.', until);
-    }
-    throw error;
+    const lockedUntil = await registerFailure(accountId);
+    throw lockedUntil ? lockedOut(lockedUntil) : error;
   }
-  await resetThrottle();
+  await SecureStore.deleteItemAsync(KEYS.throttle(accountId));
   return dek;
 }
 
-const invalidCredentials = () => new VaultError('INVALID_CREDENTIALS', 'Senha incorreta.');
+const invalidCredentials = () => new VaultError('INVALID_CREDENTIALS', 'Usuário ou senha incorretos.');
 
-/**
- * Abre a DEK com a senha. Se a senha ainda estiver protegida por uma KDF antiga (PBKDF2),
- * reembrulha com Argon2id e devolve o meta atualizado.
- */
-async function unwrapPasswordOrFail(
-  meta: VaultMeta,
-  email: string,
-  password: string,
-  error: VaultError,
-): Promise<{ dek: Uint8Array; meta: VaultMeta }> {
-  const dek = await unwrapOrFail(() => unwrapWithPassword(meta, email, password), error);
-  if (isCurrentKdf(kdfOf(meta.password))) return { dek, meta };
+// ───────────────────────── embrulho da DEK ─────────────────────────
+
+async function wrapWithPassword(dek: Uint8Array, accountId: string, password: string): Promise<WrappedKey> {
+  const kdf = newKdfParams();
+  const kek = await deriveKey(normalizeSecret(password), kdf, await readPepper());
   try {
-    const upgraded: VaultMeta = {
-      ...meta,
-      version: 2,
-      password: await wrapWithPassword(dek, meta.email, password),
-    };
-    await writeMeta(upgraded);
-    return { dek, meta: upgraded };
-  } catch {
-    // A migração é uma melhoria: se falhar, o login segue com o formato antigo.
-    return { dek, meta };
+    const aad = `prontomed:dek:password:v2:${accountId}`;
+    return { kdf, wrapped: await sealBytes(dek, kek, aad), aad: 2 };
+  } finally {
+    wipe(kek);
   }
 }
 
-// ───────────────────────── cadastro e desbloqueio ─────────────────────────
-
-export async function register(input: {
-  nome: string;
-  email: string;
-  password: string;
-}): Promise<SetupResult> {
-  if (await isRegistered()) {
-    throw new Error('Já existe um usuário cadastrado neste aparelho.');
+async function wrapWithRecoveryCode(dek: Uint8Array, accountId: string, code: string): Promise<WrappedKey> {
+  const kdf = newKdfParams();
+  const kek = await deriveKey(normalizeRecoveryCode(code), kdf);
+  try {
+    const aad = `prontomed:dek:recovery:v2:${accountId}`;
+    return { kdf, wrapped: await sealBytes(dek, kek, aad), aad: 2 };
+  } finally {
+    wipe(kek);
   }
+}
 
-  const email = normalizeEmail(input.email);
+async function unwrapWithPassword(state: VaultState, account: Account, password: string) {
+  const kek = await deriveKey(normalizeSecret(password), kdfOf(account.password), await readPepper());
+  try {
+    return await openSealed(
+      account.password.wrapped,
+      kek,
+      passwordAad(account, account.password, state.legacyEmail),
+    );
+  } catch {
+    return null;
+  } finally {
+    wipe(kek);
+  }
+}
+
+async function unwrapWithRecoveryCode(account: Account, code: string) {
+  const kek = await deriveKey(normalizeRecoveryCode(code), kdfOf(account.recovery));
+  try {
+    return await openSealed(account.recovery.wrapped, kek, recoveryAad(account, account.recovery));
+  } catch {
+    return null;
+  } finally {
+    wipe(kek);
+  }
+}
+
+/** Abre a DEK com a senha da conta (com limite de tentativas). */
+async function unlockDek(state: VaultState, accountId: string, password: string, error: VaultError) {
+  const account = findAccount(state, accountId);
+  if (!account) throw error;
+  const dek = await unwrapOrFail(accountId, () => unwrapWithPassword(state, account, password), error);
+  return { account, dek };
+}
+
+/** A senha precisa ser reembrulhada se usar KDF antiga ou o formato de usuário único. */
+function needsUpgrade(state: VaultState, account: Account) {
+  const wrap = account.password;
+  return state.legacyEmail !== null || !isCurrentKdf(kdfOf(wrap)) || !('aad' in wrap && wrap.aad === 2);
+}
+
+// ───────────────────────── cadastro ─────────────────────────
+
+type NewAccountInput = {
+  name: string;
+  profession: Profession;
+  username: string;
+  password: string;
+  /** Conta gerada pelos botões de teste (src/dev). */
+  isTest?: boolean;
+};
+
+/** Primeiro acesso: cria o banco e a primeira conta. */
+export async function registerFirstAccount(input: NewAccountInput): Promise<SetupResult> {
+  if (await isRegistered()) {
+    throw new Error('Já existe uma equipe cadastrada neste aparelho.');
+  }
 
   // Limpa restos de um cadastro interrompido.
   await deleteDatabaseIfExists();
-  await Promise.all([
-    SecureStore.deleteItemAsync(KEYS.biometricDek),
-    SecureStore.deleteItemAsync(KEYS.biometricEnabled),
-    SecureStore.deleteItemAsync(KEYS.throttle),
-  ]);
+  await cleanupLegacyKeys();
 
   await SecureStore.setItemAsync(KEYS.pepper, bytesToHex(randomBytes(KEY_LENGTH)));
   const dek = randomBytes(KEY_LENGTH);
   const recoveryCode = generateRecoveryCode();
+  const id = randomUUID();
+  const now = new Date().toISOString();
 
   let db: Database | null = null;
   try {
     db = await openEncryptedDatabase(dek);
-    await createMedico(db, { nome: input.nome.trim(), email });
-    const meta: VaultMeta = {
-      version: 2,
-      email,
-      password: await wrapWithPassword(dek, email, input.password),
-      recovery: await wrapWithRecoveryCode(dek, recoveryCode),
-      createdAt: new Date().toISOString(),
+    await insertProfessional(db, { id, name: input.name, profession: input.profession, createdBy: null });
+    const account: Account = {
+      id,
+      username: normalizeUsername(input.username),
+      name: input.name,
+      profession: input.profession,
+      password: await wrapWithPassword(dek, id, input.password),
+      recovery: await wrapWithRecoveryCode(dek, id, recoveryCode),
+      createdAt: now,
     };
-    await writeMeta(meta); // ponto de confirmação do cadastro
+    await writeMeta({ version: 3, accounts: [account], createdAt: now }); // ponto de confirmação
+    return { db, account: summary(account), recoveryCode };
   } catch (error) {
     await db?.closeAsync().catch(() => {});
     await deleteDatabaseIfExists();
     throw error;
-  }
-
-  return { db, email, recoveryCode, dek };
-}
-
-/** App de usuário único: o e-mail (que compõe o AAD) vem do cadastro; só a senha é pedida. */
-export async function unlockWithPassword(password: string): Promise<UnlockResult> {
-  const stored = await requireMeta();
-  const { dek, meta } = await unwrapPasswordOrFail(stored, stored.email, password, invalidCredentials());
-  try {
-    return { db: await openEncryptedDatabase(dek), email: meta.email };
   } finally {
     wipe(dek);
   }
 }
 
 /**
- * Redefine a senha usando o código de recuperação. O código usado é descartado
- * e um novo é gerado (deve ser mostrado ao usuário).
+ * Cadastra outro profissional. Exige a senha de quem está cadastrando (`creatorId`),
+ * pois é preciso a DEK para criar a cópia protegida pela senha da nova conta.
  */
-export async function resetPasswordWithRecoveryCode(
-  code: string,
-  newPassword: string,
-): Promise<SetupResult> {
-  const meta = await requireMeta();
-  const dek = await unwrapOrFail(
-    () => unwrapWithRecoveryCode(meta, code),
-    new VaultError('INVALID_RECOVERY_CODE', 'Código de recuperação incorreto.'),
-  );
-  const recoveryCode = generateRecoveryCode();
-  await ensurePepper();
-  await writeMeta({
-    ...meta,
-    version: 2,
-    password: await wrapWithPassword(dek, meta.email, newPassword),
-    recovery: await wrapWithRecoveryCode(dek, recoveryCode),
-  });
-  return { db: await openEncryptedDatabase(dek), email: meta.email, recoveryCode, dek };
-}
+export async function createAccount(
+  db: Database,
+  creatorId: string,
+  creatorPassword: string,
+  input: NewAccountInput,
+): Promise<{ account: AccountSummary; recoveryCode: string }> {
+  const state = await requireState();
+  const username = normalizeUsername(input.username);
+  if (state.meta.accounts.some((a) => a.username === username)) {
+    throw new VaultError('USERNAME_TAKEN', 'Este usuário já está em uso.');
+  }
 
-export async function changePassword(currentPassword: string, newPassword: string) {
-  const stored = await requireMeta();
-  const { dek, meta } = await unwrapPasswordOrFail(
-    stored,
-    stored.email,
-    currentPassword,
-    new VaultError('INVALID_CREDENTIALS', 'Senha atual incorreta.'),
+  const { dek } = await unlockDek(
+    state,
+    creatorId,
+    creatorPassword,
+    new VaultError('INVALID_CREDENTIALS', 'Sua senha está incorreta.'),
   );
+
+  const id = randomUUID();
+  const recoveryCode = generateRecoveryCode();
   try {
-    await writeMeta({ ...meta, version: 2, password: await wrapWithPassword(dek, meta.email, newPassword) });
+    await insertProfessional(db, {
+      id,
+      name: input.name,
+      profession: input.profession,
+      createdBy: creatorId,
+      isTest: input.isTest,
+    });
+    try {
+      const account: Account = {
+        id,
+        username,
+        name: input.name,
+        profession: input.profession,
+        ...(input.isTest ? { isTest: true } : {}),
+        password: await wrapWithPassword(dek, id, input.password),
+        recovery: await wrapWithRecoveryCode(dek, id, recoveryCode),
+        createdAt: new Date().toISOString(),
+      };
+      // Relê o estado para não sobrescrever uma conta criada nesse meio-tempo.
+      const latest = await requireState();
+      await writeMeta({ ...latest.meta, accounts: [...latest.meta.accounts, account] });
+      return { account: summary(account), recoveryCode };
+    } catch (error) {
+      await deleteProfessional(db, id).catch(() => {});
+      throw error;
+    }
   } finally {
     wipe(dek);
   }
 }
 
-/** Gera um novo código de recuperação; o anterior deixa de funcionar. */
-export async function regenerateRecoveryCode(password: string): Promise<string> {
-  const stored = await requireMeta();
-  const { dek, meta } = await unwrapPasswordOrFail(
-    stored,
-    stored.email,
+// ───────────────────────── login e senhas ─────────────────────────
+
+export async function unlockWithPassword(accountId: string, password: string): Promise<UnlockResult> {
+  const state = await requireState();
+  if (findAccount(state, accountId)?.isTest && !TEST_ACCOUNTS_ALLOWED) throw invalidCredentials();
+  const { account, dek } = await unlockDek(state, accountId, password, invalidCredentials());
+  try {
+    const db = await openEncryptedDatabase(dek);
+    let current = account;
+    if (needsUpgrade(state, account)) {
+      try {
+        current = await saveAccount(state, db, {
+          ...account,
+          password: await wrapWithPassword(dek, account.id, password),
+        });
+      } catch {
+        // A atualização do formato é uma melhoria: se falhar, o login segue e tenta de novo depois.
+      }
+    }
+    return { db, account: summary(current) };
+  } finally {
+    wipe(dek);
+  }
+}
+
+/**
+ * Redefine a senha da conta com o código de recuperação dela. O código usado é
+ * descartado e um novo é gerado (deve ser mostrado ao usuário).
+ */
+export async function resetPasswordWithRecoveryCode(
+  accountId: string,
+  code: string,
+  newPassword: string,
+): Promise<SetupResult> {
+  const state = await requireState();
+  const account = findAccount(state, accountId);
+  const error = new VaultError('INVALID_RECOVERY_CODE', 'Usuário ou código de recuperação incorretos.');
+  if (!account || (account.isTest && !TEST_ACCOUNTS_ALLOWED)) throw error;
+  const dek = await unwrapOrFail(accountId, () => unwrapWithRecoveryCode(account, code), error);
+  try {
+    await ensurePepper();
+    const db = await openEncryptedDatabase(dek);
+    const recoveryCode = generateRecoveryCode();
+    const saved = await saveAccount(state, db, {
+      ...account,
+      password: await wrapWithPassword(dek, account.id, newPassword),
+      recovery: await wrapWithRecoveryCode(dek, account.id, recoveryCode),
+    });
+    return { db, account: summary(saved), recoveryCode };
+  } finally {
+    wipe(dek);
+  }
+}
+
+export async function changePassword(
+  db: Database,
+  accountId: string,
+  currentPassword: string,
+  newPassword: string,
+) {
+  const state = await requireState();
+  const { account, dek } = await unlockDek(
+    state,
+    accountId,
+    currentPassword,
+    new VaultError('INVALID_CREDENTIALS', 'Senha atual incorreta.'),
+  );
+  try {
+    await saveAccount(state, db, {
+      ...account,
+      password: await wrapWithPassword(dek, account.id, newPassword),
+    });
+  } finally {
+    wipe(dek);
+  }
+}
+
+/** Gera um novo código de recuperação para a conta; o anterior deixa de funcionar. */
+export async function regenerateRecoveryCode(
+  db: Database,
+  accountId: string,
+  password: string,
+): Promise<string> {
+  const state = await requireState();
+  const { account, dek } = await unlockDek(
+    state,
+    accountId,
     password,
     new VaultError('INVALID_CREDENTIALS', 'Senha incorreta.'),
   );
   try {
     const recoveryCode = generateRecoveryCode();
-    await writeMeta({ ...meta, recovery: await wrapWithRecoveryCode(dek, recoveryCode) });
-    return recoveryCode;
-  } finally {
-    wipe(dek);
-  }
-}
-
-// ───────────────────────── biometria ─────────────────────────
-
-export async function isBiometricsEnabled(): Promise<boolean> {
-  return (await SecureStore.getItemAsync(KEYS.biometricEnabled)) === '1';
-}
-
-/** Biometria forte (Classe 3) cadastrada e utilizável pelo Keystore. */
-export async function isBiometricsAvailable(): Promise<boolean> {
-  const [hasHardware, enrolled] = await Promise.all([
-    LocalAuthentication.hasHardwareAsync(),
-    LocalAuthentication.isEnrolledAsync(),
-  ]);
-  return hasHardware && enrolled && SecureStore.canUseBiometricAuthentication();
-}
-
-/**
- * Guarda uma cópia da DEK protegida por uma chave do Keystore que exige biometria
- * (setUserAuthenticationRequired). O Android pede a biometria já na gravação.
- */
-export async function enableBiometrics(dek: Uint8Array) {
-  if (!(await isBiometricsAvailable())) {
-    throw new VaultError(
-      'BIOMETRIC_UNAVAILABLE',
-      'Nenhuma biometria forte cadastrada neste aparelho. Cadastre uma digital nas configurações do Android.',
-    );
-  }
-  await SecureStore.setItemAsync(KEYS.biometricDek, bytesToHex(dek), {
-    requireAuthentication: true,
-    authenticationPrompt: 'Confirme sua biometria para ativar o desbloqueio',
-  });
-  await SecureStore.setItemAsync(KEYS.biometricEnabled, '1');
-}
-
-export async function enableBiometricsWithPassword(password: string) {
-  const stored = await requireMeta();
-  const { dek } = await unwrapPasswordOrFail(
-    stored,
-    stored.email,
-    password,
-    new VaultError('INVALID_CREDENTIALS', 'Senha incorreta.'),
-  );
-  try {
-    await enableBiometrics(dek);
-  } finally {
-    wipe(dek);
-  }
-}
-
-export async function disableBiometrics() {
-  await SecureStore.deleteItemAsync(KEYS.biometricEnabled);
-  await SecureStore.deleteItemAsync(KEYS.biometricDek, { requireAuthentication: true });
-}
-
-export async function unlockWithBiometrics(): Promise<UnlockResult> {
-  const meta = await requireMeta();
-  let hex: string | null;
-  try {
-    hex = await SecureStore.getItemAsync(KEYS.biometricDek, {
-      requireAuthentication: true,
-      authenticationPrompt: 'Desbloquear o ProntoMed',
+    await saveAccount(state, db, {
+      ...account,
+      recovery: await wrapWithRecoveryCode(dek, account.id, recoveryCode),
     });
-  } catch (error) {
-    throw new VaultError(
-      'BIOMETRIC_FAILED',
-      `Biometria não confirmada. Entre com sua senha. (${error instanceof Error ? error.message : error})`,
-    );
-  }
-  if (!hex) {
-    // O Android invalida a chave quando a biometria do aparelho muda (ex.: nova digital).
-    await disableBiometrics();
-    throw new VaultError(
-      'BIOMETRIC_INVALIDATED',
-      'A biometria do aparelho foi alterada. Entre com sua senha e ative a biometria novamente.',
-    );
-  }
-  const dek = hexToBytes(hex);
-  try {
-    return { db: await openEncryptedDatabase(dek), email: meta.email };
+    return recoveryCode;
   } finally {
     wipe(dek);
   }

@@ -12,8 +12,9 @@ import {
 import { ThemedText } from '@/components/themed-text';
 import type { ConsultationInput } from '@/types/consultation';
 import { bodyMassIndex, formatDecimal, maskDate, maskDecimal, onlyDigits, parseDecimal } from '@/utils/format';
+import { HEALTH_TEXT_MAX_LENGTH } from '@/validation/patient';
 import {
-  ASSESSMENT_MAX_LENGTH,
+  SOAP_MAX_LENGTH,
   validateConsultationForm,
   type ConsultationFormErrors,
   type ConsultationFormValues,
@@ -29,12 +30,24 @@ type Props = {
   /** Data de nascimento do paciente (AAAA-MM-DD), para validar a data da consulta. */
   birthDate?: string | null;
   submitLabel: string;
+  /** Texto sob Comorbidades/Medicações (o efeito difere entre cadastro e edição). */
+  healthHint: string;
   /** Grava os dados validados. Deve lançar erro em caso de falha. */
   onSubmit: (data: ConsultationInput) => Promise<void>;
 };
 
-/** Formulário de consulta, usado no cadastro e na edição. */
-export function ConsultationForm({ initialValues, patientName, birthDate, submitLabel, onSubmit }: Props) {
+/**
+ * Formulário de consulta (cadastro e edição), na ordem da ficha de atendimento da ONG:
+ * sinais vitais e medidas, Subjetivo, Comorbidades, Medicações, Objetivo, Avaliação e Plano.
+ */
+export function ConsultationForm({
+  initialValues,
+  patientName,
+  birthDate,
+  submitLabel,
+  healthHint,
+  onSubmit,
+}: Props) {
   const [values, setValues] = useState<ConsultationFormValues>(initialValues);
   const [errors, setErrors] = useState<ConsultationFormErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -43,6 +56,47 @@ export function ConsultationForm({ initialValues, patientName, birthDate, submit
   function setField(key: keyof ConsultationFormValues, value: string) {
     setValues((v) => ({ ...v, [key]: value }));
     if (errors[key]) setErrors((e) => ({ ...e, [key]: undefined }));
+  }
+
+  /** Campo numérico inteiro (até 3 dígitos). */
+  function intField(key: keyof ConsultationFormValues, label: string, placeholder: string) {
+    return (
+      <TextField
+        containerStyle={half}
+        label={label}
+        placeholder={placeholder}
+        value={values[key]}
+        onChangeText={(v) => setField(key, onlyDigits(v).slice(0, 3))}
+        error={errors[key]}
+        keyboardType="number-pad"
+        {...NO_AUTOFILL}
+      />
+    );
+  }
+
+  /** Campo de texto livre (SOAP, comorbidades, medicações). */
+  function textField(
+    key: keyof ConsultationFormValues,
+    label: string,
+    placeholder: string,
+    maxLength = SOAP_MAX_LENGTH,
+  ) {
+    return (
+      <TextField
+        label={label}
+        placeholder={placeholder}
+        value={values[key]}
+        onChangeText={(v) => setField(key, v)}
+        error={errors[key]}
+        multiline
+        textAlignVertical="top"
+        style={styles.text}
+        maxLength={maxLength}
+        autoCapitalize="sentences"
+        autoCorrect
+        {...NO_AUTOFILL}
+      />
+    );
   }
 
   const bmi = bodyMassIndex(parseDecimal(values.weight), parseDecimal(values.height));
@@ -86,7 +140,33 @@ export function ConsultationForm({ initialValues, patientName, birthDate, submit
         {...NO_AUTOFILL}
       />
 
-      <FormSection title="Medidas antropométricas">
+      <FormSection title="Sinais vitais">
+        <ThemedText type="smallBold">PA — Pressão arterial (mmHg)</ThemedText>
+        <FieldRow>
+          {intField('bpSystolic', 'Sistólica', '120')}
+          <ThemedText style={styles.slash}>x</ThemedText>
+          {intField('bpDiastolic', 'Diastólica', '80')}
+        </FieldRow>
+        <FieldRow>
+          {intField('spo2', 'SatO2 (%)', '98')}
+          {intField('heartRate', 'FC (bpm)', '72')}
+        </FieldRow>
+        <FieldRow>
+          {intField('respiratoryRate', 'FR (irpm)', '16')}
+          <TextField
+            containerStyle={half}
+            label="Temperatura (°C)"
+            placeholder="36,5"
+            value={values.temperature}
+            onChangeText={(v) => setField('temperature', maskDecimal(v, 1))}
+            error={errors.temperature}
+            keyboardType="decimal-pad"
+            {...NO_AUTOFILL}
+          />
+        </FieldRow>
+      </FormSection>
+
+      <FormSection title="Medidas">
         <FieldRow>
           <TextField
             containerStyle={half}
@@ -116,70 +196,33 @@ export function ConsultationForm({ initialValues, patientName, birthDate, submit
         ) : null}
       </FormSection>
 
-      <FormSection title="Sinais vitais">
-        <ThemedText type="smallBold">Pressão arterial (mmHg)</ThemedText>
-        <FieldRow>
-          <TextField
-            containerStyle={half}
-            label="Sistólica"
-            placeholder="120"
-            value={values.bpSystolic}
-            onChangeText={(v) => setField('bpSystolic', onlyDigits(v).slice(0, 3))}
-            error={errors.bpSystolic}
-            keyboardType="number-pad"
-            {...NO_AUTOFILL}
-          />
-          <ThemedText style={styles.slash}>/</ThemedText>
-          <TextField
-            containerStyle={half}
-            label="Diastólica"
-            placeholder="80"
-            value={values.bpDiastolic}
-            onChangeText={(v) => setField('bpDiastolic', onlyDigits(v).slice(0, 3))}
-            error={errors.bpDiastolic}
-            keyboardType="number-pad"
-            {...NO_AUTOFILL}
-          />
-        </FieldRow>
-        <FieldRow>
-          <TextField
-            containerStyle={half}
-            label="Freq. cardíaca (bpm)"
-            placeholder="0"
-            value={values.heartRate}
-            onChangeText={(v) => setField('heartRate', onlyDigits(v).slice(0, 3))}
-            error={errors.heartRate}
-            keyboardType="number-pad"
-            {...NO_AUTOFILL}
-          />
-          <TextField
-            containerStyle={half}
-            label="Temperatura (°C)"
-            placeholder="36,5"
-            value={values.temperature}
-            onChangeText={(v) => setField('temperature', maskDecimal(v, 1))}
-            error={errors.temperature}
-            keyboardType="decimal-pad"
-            {...NO_AUTOFILL}
-          />
-        </FieldRow>
+      <FormSection title="Subjetivo">
+        {textField('subjective', 'Subjetivo', 'Queixas e relato do paciente…')}
+      </FormSection>
+
+      <FormSection title="Histórico de saúde">
+        {textField('comorbidities', 'Comorbidades', 'Ex.: hipertensão, diabetes…', HEALTH_TEXT_MAX_LENGTH)}
+        {textField(
+          'chronicMedications',
+          'Medicações de uso crônico',
+          'Ex.: losartana 50 mg 1x/dia…',
+          HEALTH_TEXT_MAX_LENGTH,
+        )}
+        <ThemedText type="small" themeColor="textSecondary">
+          {healthHint}
+        </ThemedText>
+      </FormSection>
+
+      <FormSection title="Objetivo">
+        {textField('objective', 'Objetivo', 'Exame físico, achados…')}
       </FormSection>
 
       <FormSection title="Avaliação">
-        <TextField
-          label="Avaliação"
-          placeholder="Queixas, exame físico, hipóteses, condutas…"
-          value={values.assessment}
-          onChangeText={(v) => setField('assessment', v)}
-          error={errors.assessment}
-          multiline
-          textAlignVertical="top"
-          style={styles.assessment}
-          maxLength={ASSESSMENT_MAX_LENGTH}
-          autoCapitalize="sentences"
-          autoCorrect
-          {...NO_AUTOFILL}
-        />
+        {textField('assessment', 'Avaliação', 'Hipóteses, impressão clínica…')}
+      </FormSection>
+
+      <FormSection title="Plano">
+        {textField('plan', 'Plano', 'Condutas, orientações, encaminhamentos, retorno…')}
       </FormSection>
 
       <ThemedText type="small" themeColor="textSecondary">
@@ -192,6 +235,6 @@ export function ConsultationForm({ initialValues, patientName, birthDate, submit
 }
 
 const styles = StyleSheet.create({
-  slash: { fontSize: 22, marginTop: 34 },
-  assessment: { minHeight: 180 },
+  slash: { fontSize: 18, marginTop: 38 },
+  text: { minHeight: 110 },
 });

@@ -1,21 +1,29 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Button, ErrorText } from '@/components/form';
+import { CommunitiesTab } from '@/components/home/communities-tab';
+import { FamiliesTab } from '@/components/home/families-tab';
+import { PatientsTab } from '@/components/home/patients-tab';
 import { Icon } from '@/components/icon';
-import { EmptyState } from '@/components/patients/empty-state';
-import { PatientCard } from '@/components/patients/patient-card';
-import { SearchField } from '@/components/patients/search-field';
+import { SegmentedControl } from '@/components/segmented-control';
+import { TestBadge } from '@/components/test-badge';
 import { ThemedText } from '@/components/themed-text';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
-import { useMedico } from '@/hooks/use-medico';
-import { usePatients } from '@/hooks/use-patients';
 import { useTheme } from '@/hooks/use-theme';
-import type { PatientListItem } from '@/types/patient';
+import { useCurrentAccount } from '@/security/vault-context';
+import { professionLabel } from '@/types/professional';
 import { firstName } from '@/utils/format';
+
+type Tab = 'patients' | 'families' | 'communities';
+
+const TABS: { value: Tab; label: string }[] = [
+  { value: 'patients', label: 'Pacientes' },
+  { value: 'families', label: 'Famílias' },
+  { value: 'communities', label: 'Comunidades' },
+];
 
 function greeting(date = new Date()) {
   const hour = date.getHours();
@@ -24,25 +32,14 @@ function greeting(date = new Date()) {
   return 'Boa noite';
 }
 
-export default function PacientesScreen() {
+export default function InicioScreen() {
   const theme = useTheme();
-  const medico = useMedico();
-  const [search, setSearch] = useState('');
-  const { patients, total, loading, error, searching } = usePatients(search);
-
-  const openPatient = useCallback((id: string) => {
-    router.push({ pathname: '/pacientes/[id]', params: { id } });
-  }, []);
-
-  const renderItem = useCallback(
-    ({ item }: { item: PatientListItem }) => <PatientCard patient={item} onPress={openPatient} />,
-    [openPatient],
-  );
+  const account = useCurrentAccount();
+  const [tab, setTab] = useState<Tab>('patients');
 
   return (
     <SafeAreaView style={[styles.flex, { backgroundColor: theme.background }]} edges={['top', 'left', 'right']}>
-      <View style={styles.page}>
-        {/* Cabeçalho */}
+      <View style={styles.header}>
         <View style={styles.topBar}>
           <View style={styles.brand}>
             <Image source={require('@/assets/images/logo.png')} style={styles.logo} accessible={false} />
@@ -55,75 +52,32 @@ export default function PacientesScreen() {
             hitSlop={8}
             style={styles.iconButton}
             accessibilityRole="button"
-            accessibilityLabel="Conta e segurança">
+            accessibilityLabel="Conta e equipe">
             <Icon name="account" size={28} color={theme.textSecondary} />
           </Pressable>
         </View>
 
         <View style={styles.hello}>
           <ThemedText style={styles.helloTitle}>
-            {greeting()}
-            {medico ? `, ${firstName(medico.nome)}` : ''}
+            {greeting()}, {firstName(account.name)}
           </ThemedText>
           <ThemedText type="small" themeColor="textSecondary">
-            {total === 1 ? '1 paciente cadastrado' : `${total} pacientes cadastrados`}
+            {professionLabel(account.profession)} · @{account.username}
           </ThemedText>
+          <TestBadge show={account.isTest ?? false} />
         </View>
 
-        <SearchField value={search} onChangeText={setSearch} />
-
-        <ThemedText style={styles.sectionTitle}>Pacientes</ThemedText>
-
-        <FlatList
-          style={styles.flex}
-          data={patients}
-          keyExtractor={(item) => item.id}
-          renderItem={renderItem}
-          contentContainerStyle={styles.listContent}
-          ItemSeparatorComponent={Separator}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          ListEmptyComponent={
-            loading ? (
-              <ActivityIndicator style={styles.loading} color={theme.primary} />
-            ) : error ? (
-              <ErrorText>{error}</ErrorText>
-            ) : searching ? (
-              <EmptyState
-                icon="search"
-                title="Nenhum paciente encontrado"
-                message="Confira a grafia do nome ou pesquise por outra parte dele."
-              />
-            ) : (
-              <EmptyState
-                icon="group"
-                title="Nenhum paciente cadastrado"
-                message="Cadastre seu primeiro paciente tocando no botão abaixo."
-              />
-            )
-          }
-        />
+        <SegmentedControl options={TABS} value={tab} onChange={setTab} />
       </View>
 
-      <SafeAreaView
-        edges={['bottom']}
-        style={[styles.footer, { backgroundColor: theme.background, borderTopColor: theme.border }]}>
-        <View style={styles.footerContent}>
-          <Button title="Cadastrar novo paciente" icon="add" onPress={() => router.push('/pacientes/novo')} />
-        </View>
-      </SafeAreaView>
+      {tab === 'patients' ? <PatientsTab /> : tab === 'families' ? <FamiliesTab /> : <CommunitiesTab />}
     </SafeAreaView>
   );
 }
 
-function Separator() {
-  return <View style={styles.separator} />;
-}
-
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  page: {
-    flex: 1,
+  header: {
     width: '100%',
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
@@ -142,16 +96,4 @@ const styles = StyleSheet.create({
   iconButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   hello: { gap: Spacing.half },
   helloTitle: { fontSize: 24, lineHeight: 32, fontWeight: 600 },
-  sectionTitle: { fontSize: 18, fontWeight: 700, marginBottom: -Spacing.one },
-  listContent: { paddingBottom: Spacing.four, flexGrow: 1 },
-  separator: { height: Spacing.two },
-  loading: { marginTop: Spacing.five },
-  footer: { borderTopWidth: StyleSheet.hairlineWidth },
-  footerContent: {
-    width: '100%',
-    maxWidth: MaxContentWidth,
-    alignSelf: 'center',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.three,
-  },
 });

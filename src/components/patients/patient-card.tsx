@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
+import { TestBadge } from '@/components/test-badge';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -36,6 +37,7 @@ export const PatientCard = memo(function PatientCard({ patient, onPress }: Props
         <ThemedText type="small" themeColor="textSecondary">
           Cadastrado em {createdAt}
         </ThemedText>
+        <TestBadge show={patient.isTest} />
       </View>
       <Icon name="chevronRight" size={22} color={theme.textSecondary} />
     </Pressable>

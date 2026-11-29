@@ -1,49 +1,36 @@
-import { useRef, useState } from 'react';
-import type { TextInputInstance } from 'react-native';
+import { useState } from 'react';
 
 import { BrandHeader } from '@/components/brand-header';
-import {
-  Button,
-  ErrorText,
-  FormScreen,
-  PasswordRequirements,
-  TextField,
-  errorMessage,
-} from '@/components/form';
+import { Button, ErrorText, FormScreen, errorMessage } from '@/components/form';
+import { ProfessionalFormFields } from '@/components/professionals/professional-form-fields';
 import { ThemedText } from '@/components/themed-text';
-import { validateEmail, validateName, validatePassword } from '@/security/validation';
 import { useVault } from '@/security/vault-context';
+import {
+  EMPTY_PROFESSIONAL_FORM,
+  validateProfessionalForm,
+  type ProfessionalFormErrors,
+  type ProfessionalFormValues,
+} from '@/validation/professional';
 
-type Errors = Partial<Record<'nome' | 'email' | 'password' | 'confirm', string | null>>;
-
+/** Primeiro acesso: cadastro do primeiro profissional e criação do banco criptografado. */
 export default function CadastroScreen() {
-  const { register } = useVault();
-  const [nome, setNome] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirm, setConfirm] = useState('');
-  const [errors, setErrors] = useState<Errors>({});
+  const { registerFirstAccount } = useVault();
+  const [values, setValues] = useState<ProfessionalFormValues>(EMPTY_PROFESSIONAL_FORM);
+  const [errors, setErrors] = useState<ProfessionalFormErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const emailRef = useRef<TextInputInstance>(null);
-  const passwordRef = useRef<TextInputInstance>(null);
-  const confirmRef = useRef<TextInputInstance>(null);
-
   async function handleSubmit() {
-    const next: Errors = {
-      nome: validateName(nome),
-      email: validateEmail(email),
-      password: validatePassword(password),
-      confirm: password === confirm ? null : 'As senhas não conferem.',
-    };
-    setErrors(next);
+    if (submitting) return;
     setFormError(null);
-    if (Object.values(next).some(Boolean)) return;
-
+    const result = validateProfessionalForm(values, []);
+    if (!result.ok) {
+      setErrors(result.errors);
+      return;
+    }
     setSubmitting(true);
     try {
-      await register({ nome, email, password });
+      await registerFirstAccount(result.data);
     } catch (error) {
       setFormError(errorMessage(error));
       setSubmitting(false);
@@ -53,62 +40,20 @@ export default function CadastroScreen() {
   return (
     <FormScreen>
       <BrandHeader />
-      <ThemedText type="subtitle">Cadastro</ThemedText>
+      <ThemedText type="subtitle">Primeiro acesso</ThemedText>
       <ThemedText themeColor="textSecondary">
-        Crie o acesso do médico responsável. Os dados ficam somente neste aparelho, criptografados
-        com uma chave protegida pela sua senha.
+        Cadastre o primeiro profissional da equipe. Depois, dentro do app, é possível cadastrar os
+        demais. Os dados ficam somente neste aparelho, criptografados.
       </ThemedText>
 
-      <TextField
-        label="Nome do médico *"
-        value={nome}
-        onChangeText={setNome}
-        error={errors.nome}
-        autoCapitalize="words"
-        autoComplete="name"
-        textContentType="name"
-        returnKeyType="next"
-        onSubmitEditing={() => emailRef.current?.focus()}
-      />
-      <TextField
-        ref={emailRef}
-        label="E-mail (usuário) *"
-        value={email}
-        onChangeText={setEmail}
-        error={errors.email}
-        autoCapitalize="none"
-        autoComplete="email"
-        keyboardType="email-address"
-        textContentType="username"
-        returnKeyType="next"
-        onSubmitEditing={() => passwordRef.current?.focus()}
-      />
-      <TextField
-        ref={passwordRef}
-        label="Senha *"
-        value={password}
-        onChangeText={setPassword}
-        error={errors.password}
-        secureTextEntry
-        autoCapitalize="none"
-        autoComplete="new-password"
-        textContentType="newPassword"
-        returnKeyType="next"
-        onSubmitEditing={() => confirmRef.current?.focus()}
-      />
-      <PasswordRequirements password={password} userInputs={[nome, email]} />
-      <TextField
-        ref={confirmRef}
-        label="Confirmar senha *"
-        value={confirm}
-        onChangeText={setConfirm}
-        error={errors.confirm}
-        secureTextEntry
-        autoCapitalize="none"
-        autoComplete="new-password"
-        textContentType="newPassword"
-        returnKeyType="done"
-        onSubmitEditing={handleSubmit}
+      <ProfessionalFormFields
+        values={values}
+        errors={errors}
+        onChange={(next, changed) => {
+          setValues(next);
+          if (errors[changed]) setErrors((e) => ({ ...e, [changed]: undefined }));
+        }}
+        onSubmitLast={handleSubmit}
       />
 
       <ThemedText type="small" themeColor="textSecondary">

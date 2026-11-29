@@ -3,35 +3,61 @@ import {
   formatDecimal,
   formatIsoDate,
   onlyDigits,
+  optionalText,
   parseBrDate,
   parseDecimal,
   todayIso,
 } from '@/utils/format';
 
-/** Valores como digitados na tela. */
+import { HEALTH_TEXT_MAX_LENGTH } from './patient';
+
+/** Valores como digitados na tela (na ordem da ficha de atendimento da ONG). */
 export type ConsultationFormValues = {
   date: string; // DD/MM/AAAA
-  weight: string;
-  height: string;
   bpSystolic: string;
   bpDiastolic: string;
+  spo2: string;
   heartRate: string;
+  respiratoryRate: string;
   temperature: string;
+  weight: string;
+  height: string;
+  subjective: string;
+  comorbidities: string;
+  chronicMedications: string;
+  objective: string;
   assessment: string;
+  plan: string;
 };
 
 export type ConsultationFormErrors = Partial<Record<keyof ConsultationFormValues, string>>;
 
-export function emptyConsultationForm(): ConsultationFormValues {
+/** SOAP e textos livres. */
+export const SOAP_MAX_LENGTH = 20_000;
+
+/**
+ * Nova consulta: data de hoje e comorbidades/medicações atuais do paciente,
+ * para conferir e atualizar.
+ */
+export function emptyConsultationForm(
+  patient?: { comorbidities: string | null; chronicMedications: string | null } | null,
+): ConsultationFormValues {
   return {
     date: formatIsoDate(todayIso()),
-    weight: '',
-    height: '',
     bpSystolic: '',
     bpDiastolic: '',
+    spo2: '',
     heartRate: '',
+    respiratoryRate: '',
     temperature: '',
+    weight: '',
+    height: '',
+    subjective: '',
+    comorbidities: patient?.comorbidities ?? '',
+    chronicMedications: patient?.chronicMedications ?? '',
+    objective: '',
     assessment: '',
+    plan: '',
   };
 }
 
@@ -42,17 +68,22 @@ export function consultationToFormValues(c: Consultation): ConsultationFormValue
   const integer = (value: number | null) => (value === null ? '' : String(value));
   return {
     date: formatIsoDate(c.date),
-    weight: decimal(c.weightKg, 2),
-    height: decimal(c.heightCm, 1),
     bpSystolic: integer(c.bpSystolic),
     bpDiastolic: integer(c.bpDiastolic),
+    spo2: integer(c.spo2),
     heartRate: integer(c.heartRate),
+    respiratoryRate: integer(c.respiratoryRate),
     temperature: decimal(c.temperatureC, 1),
+    weight: decimal(c.weightKg, 2),
+    height: decimal(c.heightCm, 1),
+    subjective: c.subjective ?? '',
+    comorbidities: c.comorbidities ?? '',
+    chronicMedications: c.chronicMedications ?? '',
+    objective: c.objective ?? '',
     assessment: c.assessment ?? '',
+    plan: c.plan ?? '',
   };
 }
-
-export const ASSESSMENT_MAX_LENGTH = 20_000;
 
 /**
  * Faixas aceitas: amplas o bastante para cobrir casos extremos reais (neonatos, obesidade
@@ -63,7 +94,9 @@ const RANGES = {
   height: { min: 20, max: 250, unit: 'cm' },
   bpSystolic: { min: 40, max: 300, unit: 'mmHg' },
   bpDiastolic: { min: 20, max: 200, unit: 'mmHg' },
+  spo2: { min: 50, max: 100, unit: '%' },
   heartRate: { min: 20, max: 300, unit: 'bpm' },
+  respiratoryRate: { min: 4, max: 100, unit: 'irpm' },
   temperature: { min: 25, max: 45, unit: '°C' },
 } as const;
 
@@ -77,6 +110,10 @@ function checkRange(field: NumericField, value: number | null): string | undefin
     return `Informe um valor entre ${String(min).replace('.', ',')} e ${max} ${unit}.`;
   }
   return undefined;
+}
+
+function checkLength(value: string, max: number): string | undefined {
+  return value.trim().length > max ? `Use no máximo ${max} caracteres.` : undefined;
 }
 
 function parseInteger(value: string): number | null {
@@ -108,21 +145,26 @@ export function validateConsultationForm(
   const temperature = parseDecimal(values.temperature);
   const bpSystolic = parseInteger(values.bpSystolic);
   const bpDiastolic = parseInteger(values.bpDiastolic);
+  const spo2 = parseInteger(values.spo2);
   const heartRate = parseInteger(values.heartRate);
-  const assessment = values.assessment.trim();
+  const respiratoryRate = parseInteger(values.respiratoryRate);
 
   const errors: ConsultationFormErrors = {
     date: validateConsultationDate(values.date, birthDateIso),
-    weight: checkRange('weight', weight),
-    height: checkRange('height', height),
     bpSystolic: checkRange('bpSystolic', bpSystolic),
     bpDiastolic: checkRange('bpDiastolic', bpDiastolic),
+    spo2: checkRange('spo2', spo2),
     heartRate: checkRange('heartRate', heartRate),
+    respiratoryRate: checkRange('respiratoryRate', respiratoryRate),
     temperature: checkRange('temperature', temperature),
-    assessment:
-      assessment.length > ASSESSMENT_MAX_LENGTH
-        ? `A avaliação deve ter no máximo ${ASSESSMENT_MAX_LENGTH} caracteres.`
-        : undefined,
+    weight: checkRange('weight', weight),
+    height: checkRange('height', height),
+    subjective: checkLength(values.subjective, SOAP_MAX_LENGTH),
+    comorbidities: checkLength(values.comorbidities, HEALTH_TEXT_MAX_LENGTH),
+    chronicMedications: checkLength(values.chronicMedications, HEALTH_TEXT_MAX_LENGTH),
+    objective: checkLength(values.objective, SOAP_MAX_LENGTH),
+    assessment: checkLength(values.assessment, SOAP_MAX_LENGTH),
+    plan: checkLength(values.plan, SOAP_MAX_LENGTH),
   };
 
   if (!errors.bpSystolic && !errors.bpDiastolic) {
@@ -143,13 +185,20 @@ export function validateConsultationForm(
     ok: true,
     data: {
       date: parseBrDate(values.date)!,
-      weightKg: weight,
-      heightCm: height,
       bpSystolic,
       bpDiastolic,
+      spo2,
       heartRate,
+      respiratoryRate,
       temperatureC: temperature,
-      assessment: assessment || null,
+      weightKg: weight,
+      heightCm: height,
+      subjective: optionalText(values.subjective),
+      comorbidities: optionalText(values.comorbidities),
+      chronicMedications: optionalText(values.chronicMedications),
+      objective: optionalText(values.objective),
+      assessment: optionalText(values.assessment),
+      plan: optionalText(values.plan),
     },
   };
 }

@@ -1,61 +1,59 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { router } from 'expo-router';
+import { useState, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
-import {
-  Button,
-  ErrorText,
-  PasswordRequirements,
-  SwitchRow,
-  TextField,
-  errorMessage,
-} from '@/components/form';
+import { Button, ErrorText, PasswordRequirements, TextField, errorMessage } from '@/components/form';
 import { RecoveryCodeCard } from '@/components/recovery-code-card';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
-import { getMedico, setGoogleLink, type Medico } from '@/db/medico-repository';
+import { setGoogleLink } from '@/db/professional-repository';
 import { formatWait, useLockout } from '@/hooks/use-lockout';
-import { useMedico } from '@/hooks/use-medico';
+import { TEST_TOOLS_ENABLED } from '@/constants/build-flags';
+import { DevSeedSection } from '@/dev/dev-seed-section';
+import { useProfessional } from '@/hooks/use-professionals';
 import { isGoogleConfigured, linkGoogleAccount } from '@/security/google-link';
 import { validatePassword } from '@/security/validation';
 import * as vault from '@/security/vault';
-import { useDatabase, useVault } from '@/security/vault-context';
+import { useCurrentAccount, useDatabase, useVault } from '@/security/vault-context';
+import { professionLabel, type Professional } from '@/types/professional';
 
 export default function ContaScreen() {
-  const db = useDatabase();
   const { lock } = useVault();
-  const [medico, setMedico] = useState<Medico | null>(null);
-
-  const [version, setVersion] = useState(0);
-  const reload = useCallback(async () => setVersion((v) => v + 1), []);
-
-  useEffect(() => {
-    let active = true;
-    getMedico(db).then((m) => {
-      if (active) setMedico(m);
-    });
-    return () => {
-      active = false;
-    };
-  }, [db, version]);
+  const account = useCurrentAccount();
+  const { professional, reload } = useProfessional(account.id);
 
   return (
     <ThemedView style={styles.flex}>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.content}>
-          <Section title="Médico">
-            <ThemedText>{medico?.nome ?? '…'}</ThemedText>
+          <Section title="Profissional">
+            <ThemedText>{account.name}</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
-              {medico?.email}
+              {professionLabel(account.profession)} · @{account.username}
             </ThemedText>
           </Section>
 
-          <BiometricsSection />
-          {medico ? <GoogleSection medico={medico} onChange={reload} /> : null}
+          <Section title="Equipe">
+            <ThemedText type="small" themeColor="textSecondary">
+              Veja os profissionais com acesso a este aparelho e cadastre novos.
+            </ThemedText>
+            <Button
+              title="Profissionais da equipe"
+              variant="secondary"
+              icon="group"
+              onPress={() => router.push('/profissionais')}
+            />
+          </Section>
+
+          {professional?.email ? <GoogleSection professional={professional} onChange={reload} /> : null}
           <ChangePasswordSection />
           <RecoveryCodeSection />
 
-          <Button title="Bloquear agora" variant="danger" onPress={() => void lock()} />
+          {/* SOMENTE PARA TESTES: some nos builds de produção. */}
+          {TEST_TOOLS_ENABLED ? <DevSeedSection /> : null}
+
+          <Button title="Sair" variant="danger" onPress={() => void lock()} />
         </View>
       </ScrollView>
     </ThemedView>
@@ -78,89 +76,20 @@ function LockoutOrError({ locked, secondsLeft, error }: { locked: boolean; secon
   return error ? <ErrorText>{error}</ErrorText> : null;
 }
 
-function BiometricsSection() {
-  const { biometricsEnabled, refreshBiometrics } = useVault();
-  const [available, setAvailable] = useState<boolean | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const { locked, secondsLeft, handleError } = useLockout();
-
-  useEffect(() => {
-    vault.isBiometricsAvailable().then(setAvailable);
-  }, []);
-
-  async function handleToggle(value: boolean) {
-    setError(null);
-    if (value) {
-      setConfirming(true);
-      return;
-    }
-    setConfirming(false);
-    await vault.disableBiometrics();
-    await refreshBiometrics();
-  }
-
-  async function handleEnable() {
-    setBusy(true);
-    setError(null);
-    try {
-      await vault.enableBiometricsWithPassword(password);
-      await refreshBiometrics();
-      setConfirming(false);
-    } catch (e) {
-      handleError(e);
-      setError(errorMessage(e));
-    } finally {
-      setPassword('');
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Section title="Biometria">
-      <SwitchRow
-        label="Desbloquear com biometria"
-        value={biometricsEnabled || confirming}
-        onChange={handleToggle}
-        disabled={available === false && !biometricsEnabled}
-      />
-      {available === false && !biometricsEnabled ? (
-        <ThemedText type="small" themeColor="textSecondary">
-          Nenhuma biometria forte cadastrada neste aparelho.
-        </ThemedText>
-      ) : null}
-      {confirming ? (
-        <>
-          <TextField
-            label="Confirme sua senha"
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-            autoCapitalize="none"
-            autoComplete="current-password"
-          />
-          <Button title="Ativar biometria" onPress={handleEnable} loading={busy} disabled={!password || locked} />
-        </>
-      ) : null}
-      <LockoutOrError locked={locked} secondsLeft={secondsLeft} error={error} />
-    </Section>
-  );
-}
-
-function GoogleSection({ medico, onChange }: { medico: Medico; onChange: () => Promise<void> }) {
+/** Disponível só para contas com e-mail (a conta migrada da versão de usuário único). */
+function GoogleSection({ professional, onChange }: { professional: Professional; onChange: () => void }) {
   const db = useDatabase();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const email = professional.email!;
 
   async function handleLink() {
     setBusy(true);
     setError(null);
-    const result = await linkGoogleAccount(medico.email);
+    const result = await linkGoogleAccount(email);
     if (result.status === 'linked') {
-      await setGoogleLink(db, { sub: result.sub, email: result.email });
-      await onChange();
+      await setGoogleLink(db, professional.id, { sub: result.sub, email: result.email });
+      onChange();
     } else if (result.status === 'error') {
       setError(result.message);
     }
@@ -168,18 +97,18 @@ function GoogleSection({ medico, onChange }: { medico: Medico; onChange: () => P
   }
 
   async function handleUnlink() {
-    await setGoogleLink(db, null);
-    await onChange();
+    await setGoogleLink(db, professional.id, null);
+    onChange();
   }
 
   return (
     <Section title="Conta Google">
-      {medico.googleSub ? (
+      {professional.googleSub ? (
         <>
-          <ThemedText>Vinculada a {medico.googleEmail}</ThemedText>
-          {medico.googleVinculadoEm ? (
+          <ThemedText>Vinculada a {professional.googleEmail}</ThemedText>
+          {professional.googleLinkedAt ? (
             <ThemedText type="small" themeColor="textSecondary">
-              Desde {new Date(medico.googleVinculadoEm).toLocaleDateString('pt-BR')}
+              Desde {new Date(professional.googleLinkedAt).toLocaleDateString('pt-BR')}
             </ThemedText>
           ) : null}
           <Button title="Desvincular" variant="secondary" onPress={handleUnlink} />
@@ -187,8 +116,8 @@ function GoogleSection({ medico, onChange }: { medico: Medico; onChange: () => P
       ) : (
         <>
           <ThemedText type="small" themeColor="textSecondary">
-            Vincule a conta Google do e-mail {medico.email} para confirmar sua identidade. O desbloqueio
-            do app continua sendo feito pela senha ou biometria. Requer internet.
+            Vincule a conta Google do e-mail {email} para confirmar sua identidade. O acesso ao app
+            continua sendo feito por usuário e senha. Requer internet.
           </ThemedText>
           <Button
             title="Vincular conta Google"
@@ -209,16 +138,15 @@ function GoogleSection({ medico, onChange }: { medico: Medico; onChange: () => P
 }
 
 function ChangePasswordSection() {
-  const { email } = useVault();
-  const medico = useMedico();
-  const userInputs = [email, medico?.nome].filter((v): v is string => Boolean(v));
+  const db = useDatabase();
+  const account = useCurrentAccount();
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [busy, setBusy] = useState(false);
-  const { locked, secondsLeft, handleError } = useLockout();
+  const { locked, secondsLeft, handleError } = useLockout(account.id);
 
   async function handleSubmit() {
     setError(null);
@@ -228,7 +156,7 @@ function ChangePasswordSection() {
     if (next !== confirm) return setError('As senhas não conferem.');
     setBusy(true);
     try {
-      await vault.changePassword(current, next);
+      await vault.changePassword(db, account.id, current, next);
       setCurrent('');
       setNext('');
       setConfirm('');
@@ -245,7 +173,7 @@ function ChangePasswordSection() {
     <Section title="Alterar senha">
       <TextField label="Senha atual" value={current} onChangeText={setCurrent} secureTextEntry autoCapitalize="none" autoComplete="current-password" />
       <TextField label="Nova senha" value={next} onChangeText={setNext} secureTextEntry autoCapitalize="none" autoComplete="new-password" />
-      <PasswordRequirements password={next} userInputs={userInputs} />
+      <PasswordRequirements password={next} userInputs={[account.name, account.username]} />
       <TextField label="Confirmar nova senha" value={confirm} onChangeText={setConfirm} secureTextEntry autoCapitalize="none" autoComplete="new-password" />
       {success ? <ThemedText type="small">Senha alterada.</ThemedText> : null}
       <LockoutOrError locked={locked} secondsLeft={secondsLeft} error={error} />
@@ -255,17 +183,19 @@ function ChangePasswordSection() {
 }
 
 function RecoveryCodeSection() {
+  const db = useDatabase();
+  const account = useCurrentAccount();
   const [password, setPassword] = useState('');
   const [code, setCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const { locked, secondsLeft, handleError } = useLockout();
+  const { locked, secondsLeft, handleError } = useLockout(account.id);
 
   async function handleGenerate() {
     setBusy(true);
     setError(null);
     try {
-      setCode(await vault.regenerateRecoveryCode(password));
+      setCode(await vault.regenerateRecoveryCode(db, account.id, password));
     } catch (e) {
       handleError(e);
       setError(errorMessage(e));

@@ -3,11 +3,14 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'reac
 
 import { ConsultationDetails } from '@/components/consultations/consultation-details';
 import { ErrorText } from '@/components/form';
+import { TestBadge } from '@/components/test-badge';
 import { ThemedText } from '@/components/themed-text';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useConsultation } from '@/hooks/use-consultations';
 import { usePatient } from '@/hooks/use-patient';
 import { useTheme } from '@/hooks/use-theme';
+import { useCurrentAccount } from '@/security/vault-context';
+import { professionLabel } from '@/types/professional';
 import { formatIsoDate } from '@/utils/format';
 
 function formatTimestamp(value: string) {
@@ -19,6 +22,7 @@ function formatTimestamp(value: string) {
 export default function ConsultaScreen() {
   const { id, consultaId } = useLocalSearchParams<{ id: string; consultaId: string }>();
   const theme = useTheme();
+  const account = useCurrentAccount();
   const patient = usePatient(id);
   const consultation = useConsultation(consultaId);
 
@@ -35,12 +39,15 @@ export default function ConsultaScreen() {
   }
 
   const edited = consultation.updatedAt !== consultation.createdAt;
+  // Só o autor pode editar a própria consulta.
+  const canEdit = consultation.professionalId === account.id;
 
   return (
     <ScrollView contentContainerStyle={styles.page}>
       <Stack.Screen
         options={{
-          headerRight: () => (
+          headerRight: () =>
+            canEdit ? (
             <Pressable
               onPress={() =>
                 router.push({
@@ -54,17 +61,26 @@ export default function ConsultaScreen() {
               accessibilityLabel="Editar consulta">
               <ThemedText style={[styles.headerButtonText, { color: theme.primary }]}>Editar</ThemedText>
             </Pressable>
-          ),
+            ) : null,
         }}
       />
 
       <View style={styles.header}>
         <ThemedText style={styles.date}>{formatIsoDate(consultation.date)}</ThemedText>
+        <TestBadge show={consultation.isTest} />
         {patient ? (
           <ThemedText type="small" themeColor="textSecondary">
             {patient.name}
           </ThemedText>
         ) : null}
+        <ThemedText type="small" themeColor="textSecondary">
+          Registrada por{' '}
+          <ThemedText type="smallBold">
+            {consultation.author
+              ? `${consultation.author.name} (${professionLabel(consultation.author.profession)})`
+              : 'profissional não identificado'}
+          </ThemedText>
+        </ThemedText>
         {edited ? (
           <ThemedText type="small" themeColor="textSecondary">
             Editada em {formatTimestamp(consultation.updatedAt)}
