@@ -2,6 +2,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { usePreventScreenCapture } from 'expo-screen-capture';
 import * as SplashScreen from 'expo-splash-screen';
 import { useColorScheme } from 'react-native';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { TestBuildBanner } from '@/components/test-build-banner';
@@ -17,12 +18,15 @@ export default function RootLayout() {
 
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <VaultProvider>
-        <AnimatedSplashOverlay />
-        <RootNavigator />
-        {/* Etiqueta "VERSÃO DE TESTE"/"DESENVOLVIMENTO" — some no build de produção. */}
-        <TestBuildBanner />
-      </VaultProvider>
+      {/* Necessário para os formulários rolarem até o campo em foco quando o teclado abre. */}
+      <KeyboardProvider>
+        <VaultProvider>
+          <AnimatedSplashOverlay />
+          <RootNavigator />
+          {/* Etiqueta "VERSÃO DE TESTE"/"DESENVOLVIMENTO" — some no build de produção. */}
+          <TestBuildBanner />
+        </VaultProvider>
+      </KeyboardProvider>
     </ThemeProvider>
   );
 }

@@ -1,8 +1,16 @@
 import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 
-import { Button, ErrorText, PasswordRequirements, TextField, errorMessage } from '@/components/form';
+import {
+  Button,
+  ErrorText,
+  KEYBOARD_OFFSET,
+  PasswordRequirements,
+  TextField,
+  errorMessage,
+} from '@/components/form';
 import { RecoveryCodeCard } from '@/components/recovery-code-card';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -25,7 +33,10 @@ export default function ContaScreen() {
 
   return (
     <ThemedView style={styles.flex}>
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      <KeyboardAwareScrollView
+        bottomOffset={KEYBOARD_OFFSET}
+        contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled">
         <View style={styles.content}>
           <Section title="Profissional">
             <ThemedText>{account.name}</ThemedText>
@@ -55,7 +66,7 @@ export default function ContaScreen() {
 
           <Button title="Sair" variant="danger" onPress={() => void lock()} />
         </View>
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </ThemedView>
   );
 }

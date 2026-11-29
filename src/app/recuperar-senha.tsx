@@ -4,6 +4,7 @@ import {
   Button,
   ErrorText,
   FormScreen,
+  KEYBOARD_OFFSET_WITH_SUGGESTIONS,
   PasswordRequirements,
   TextField,
   errorMessage,
@@ -53,7 +54,7 @@ export default function RecuperarSenhaScreen() {
   }
 
   return (
-    <FormScreen>
+    <FormScreen keyboardOffset={KEYBOARD_OFFSET_WITH_SUGGESTIONS}>
       <ThemedText themeColor="textSecondary">
         Escolha seu usuário, informe o código de recuperação que você recebeu no seu cadastro e
         defina uma nova senha. Depois disso, um novo código será gerado e o atual deixará de

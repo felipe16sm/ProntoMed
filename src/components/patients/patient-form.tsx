@@ -3,7 +3,14 @@ import type { TextInputInstance } from 'react-native';
 
 import { ChipGroup } from '@/components/chip-group';
 import { FamilyPicker } from '@/components/families/family-picker';
-import { Button, ErrorText, FormScreen, FormSection, TextField } from '@/components/form';
+import {
+  Button,
+  ErrorText,
+  FormScreen,
+  FormSection,
+  KEYBOARD_OFFSET_WITH_SUGGESTIONS,
+  TextField,
+} from '@/components/form';
 import { ThemedText } from '@/components/themed-text';
 import { PatientRepositoryError } from '@/db/patient-repository';
 import type { FamilyRef } from '@/types/family';
@@ -98,7 +105,7 @@ export function PatientForm({ initialValues, initialFamily, submitLabel, onSubmi
   }
 
   return (
-    <FormScreen withHeader>
+    <FormScreen withHeader keyboardOffset={KEYBOARD_OFFSET_WITH_SUGGESTIONS}>
       <FormSection title="Identificação">
         <TextField
           label="Nome completo *"

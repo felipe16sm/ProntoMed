@@ -2,7 +2,13 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 
 import { CommunityPicker } from '@/components/communities/community-picker';
-import { Button, ErrorText, FormScreen, TextField } from '@/components/form';
+import {
+  Button,
+  ErrorText,
+  FormScreen,
+  KEYBOARD_OFFSET_WITH_SUGGESTIONS,
+  TextField,
+} from '@/components/form';
 import { ThemedText } from '@/components/themed-text';
 import { getCommunity } from '@/db/community-repository';
 import { FamilyRepositoryError, createFamily } from '@/db/family-repository';
@@ -57,7 +63,7 @@ export default function NovaFamiliaScreen() {
   }
 
   return (
-    <FormScreen withHeader>
+    <FormScreen withHeader keyboardOffset={KEYBOARD_OFFSET_WITH_SUGGESTIONS}>
       <TextField
         label="Identificador da família *"
         placeholder="Ex.: Família 12"

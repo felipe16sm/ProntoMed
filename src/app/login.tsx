@@ -3,7 +3,14 @@ import { useRef, useState } from 'react';
 import type { TextInputInstance } from 'react-native';
 
 import { BrandHeader } from '@/components/brand-header';
-import { Button, ErrorText, FormScreen, TextField, errorMessage } from '@/components/form';
+import {
+  Button,
+  ErrorText,
+  FormScreen,
+  KEYBOARD_OFFSET_WITH_SUGGESTIONS,
+  TextField,
+  errorMessage,
+} from '@/components/form';
 import { AccountPicker } from '@/components/professionals/account-picker';
 import { ThemedText } from '@/components/themed-text';
 import { formatWait, useLockout } from '@/hooks/use-lockout';
@@ -44,7 +51,7 @@ export default function LoginScreen() {
   }
 
   return (
-    <FormScreen>
+    <FormScreen keyboardOffset={KEYBOARD_OFFSET_WITH_SUGGESTIONS}>
       <BrandHeader subtitle="Entre para acessar os prontuários." />
 
       <AccountPicker
